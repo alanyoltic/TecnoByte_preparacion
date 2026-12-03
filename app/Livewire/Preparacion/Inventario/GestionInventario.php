@@ -70,8 +70,6 @@ class GestionInventario extends Component
 
     public $sistemasOperativos = [];
 
-    public array $estatusAreaOpciones = [];
-
     public function descargarExcel()
     {
         $this->autorizarGestion();
@@ -131,7 +129,6 @@ class GestionInventario extends Component
             ->pluck('sistema_operativo')
             ->toArray();
 
-        $this->estatusAreaOpciones = $this->cargarEstatusAreaOpciones();
         $rolTecnicoId = Roles::where('slug', 'tecnico')->value('id');
 
         $this->tecnicos = User::withoutGlobalScopes()
@@ -149,26 +146,6 @@ class GestionInventario extends Component
     private function autorizarGestion(): void
     {
         abort_unless(auth()->user()?->tienePermiso('prep.inventario.gestion'), 403);
-    }
-
-    private function cargarEstatusAreaOpciones(): array
-    {
-        $labels = Equipo::labelsArea();
-
-        return [
-            ['value' => Equipo::AREA_SIN_ASIGNAR,        'label' => $labels[Equipo::AREA_SIN_ASIGNAR] ?? Equipo::AREA_SIN_ASIGNAR],
-            ['value' => Equipo::AREA_EN_ESPERA,          'label' => $labels[Equipo::AREA_EN_ESPERA] ?? Equipo::AREA_EN_ESPERA],
-            ['value' => Equipo::AREA_ASIGNADO,           'label' => $labels[Equipo::AREA_ASIGNADO] ?? Equipo::AREA_ASIGNADO],
-            ['value' => Equipo::AREA_EN_PROCESO,         'label' => $labels[Equipo::AREA_EN_PROCESO] ?? Equipo::AREA_EN_PROCESO],
-            ['value' => Equipo::AREA_EN_CALIDAD,         'label' => $labels[Equipo::AREA_EN_CALIDAD] ?? Equipo::AREA_EN_CALIDAD],
-            ['value' => Equipo::AREA_FINALIZADO,         'label' => $labels[Equipo::AREA_FINALIZADO] ?? Equipo::AREA_FINALIZADO],
-            ['value' => Equipo::AREA_TRANSFERIDO,        'label' => $labels[Equipo::AREA_TRANSFERIDO] ?? Equipo::AREA_TRANSFERIDO],
-            ['value' => Equipo::AREA_PENDIENTE_PIEZA,    'label' => $labels[Equipo::AREA_PENDIENTE_PIEZA] ?? Equipo::AREA_PENDIENTE_PIEZA],
-            ['value' => Equipo::AREA_PENDIENTE_GARANTIA, 'label' => $labels[Equipo::AREA_PENDIENTE_GARANTIA] ?? Equipo::AREA_PENDIENTE_GARANTIA],
-            ['value' => Equipo::AREA_PENDIENTE_DESARME,  'label' => $labels[Equipo::AREA_PENDIENTE_DESARME] ?? Equipo::AREA_PENDIENTE_DESARME],
-            ['value' => Equipo::AREA_GARANTIA_INT,       'label' => $labels[Equipo::AREA_GARANTIA_INT] ?? Equipo::AREA_GARANTIA_INT],
-            ['value' => Equipo::AREA_GARANTIA_EXT,       'label' => $labels[Equipo::AREA_GARANTIA_EXT] ?? Equipo::AREA_GARANTIA_EXT],
-        ];
     }
 
     public function updating($name): void
@@ -196,10 +173,6 @@ class GestionInventario extends Component
     public bool $modalEliminarSeleccion = false;
 
     public string $motivo_eliminacion = '';
-
-    public bool $modalCambiarEstatus = false;
-
-    public string $nuevoEstatusSeleccionado = '';
 
     public function abrirEliminarSeleccion()
     {
@@ -255,13 +228,17 @@ class GestionInventario extends Component
                         $traceService->registrarAuditoria($equipo, 'ENVIADO_A_PAPELERA', $this->motivo_eliminacion);
                     }
                     
-                    // Borrar asignaciones relacionadas para que no queden "fantasmas" en la vista del técnico
+                    // Liberar cualquier reserva de inventario de piezas antes de enviar a papelera
+                    \App\Models\SolicitudPieza::liberarReservasDeEquipo($equipo->id);
+
+                    // Borrar asignaciones y solicitudes relacionadas para que no queden "fantasmas"
                     $asignacionesEquipo = \App\Models\AsignacionEquipo::where('equipo_id', $equipo->id)->get();
                     foreach ($asignacionesEquipo as $ae) {
                         \App\Models\PuntoTecnico::where('asignacion_equipo_id', $ae->id)->delete();
                         \App\Models\SolicitudPieza::where('asignacion_equipo_id', $ae->id)->delete();
                         $ae->delete();
                     }
+                    \App\Models\SolicitudPieza::where('equipo_id', $equipo->id)->delete();
 
                     $equipo->delete();
                 });
@@ -292,32 +269,6 @@ class GestionInventario extends Component
     public function cerrarEliminarSeleccion()
     {
         $this->modalEliminarSeleccion = false;
-    }
-
-    public function abrirModalCambiarEstatus(): void
-    {
-        $this->autorizarGestion();
-
-        if (empty($this->selected) || $this->nuevoEstatusSeleccionado === '') {
-            return;
-        }
-
-        $this->modalCambiarEstatus = true;
-    }
-
-    public function confirmarCambiarEstatus(): void
-    {
-        $this->autorizarGestion();
-
-        $this->actualizarEstatusSeleccionado($this->nuevoEstatusSeleccionado);
-        $this->nuevoEstatusSeleccionado = '';
-        $this->modalCambiarEstatus = false;
-    }
-
-    public function cerrarModalCambiarEstatus(): void
-    {
-        $this->modalCambiarEstatus = false;
-        $this->nuevoEstatusSeleccionado = '';
     }
 
     public function resetSelection(): void
@@ -447,35 +398,6 @@ class GestionInventario extends Component
         }
 
         return $q->orderByDesc('created_at');
-    }
-
-    /**
-     * Cambiar estatus masivo
-     */
-    public function actualizarEstatusSeleccionado(string $nuevoEstatus): void
-    {
-        $this->autorizarGestion();
-
-        if (empty($this->selected) || $nuevoEstatus === '') {
-            return;
-        }
-
-        $permitidos = array_column($this->estatusAreaOpciones ?: $this->cargarEstatusAreaOpciones(), 'value');
-
-        if (! in_array($nuevoEstatus, $permitidos, true)) {
-            $this->dispatch('toast', type: 'error', message: 'Estatus no válido.');
-
-            return;
-        }
-
-        Equipo::whereIn('id', $this->selected)->update([
-            'estatus_area' => $nuevoEstatus,
-            'estatus_ciclo' => Equipo::cicloParaArea($nuevoEstatus),
-        ]);
-
-        $this->resetSelection();
-
-        $this->dispatch('toast', type: 'success', message: 'Se actualizó el estatus de los equipos seleccionados.');
     }
 
     public function exportarReportePlaneacion()

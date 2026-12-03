@@ -2,15 +2,14 @@
 
 namespace App\Livewire\CEO;
 
-use Livewire\Component;
-use Livewire\Attributes\Layout;
-use App\Models\Venta;
-use App\Models\VentaDetalle;
 use App\Models\Equipo;
 use App\Models\Producto;
 use App\Models\Sucursal;
-use App\Models\GarantiaCliente;
+use App\Models\Venta;
+use App\Models\VentaDetalle;
 use Illuminate\Support\Carbon;
+use Livewire\Attributes\Layout;
+use Livewire\Component;
 
 #[Layout('layouts.app', ['pageTitle' => 'Gerencia General'])]
 class Dashboard extends Component
@@ -66,18 +65,23 @@ class Dashboard extends Component
         $unidadesEquipos       = (int) $detallesEquipos->sum('cantidad');
         $ventaEquiposMonetario = (float) $detallesEquipos->sum('subtotal');
 
-        // 4. ACCESORIOS Y OTROS PRODUCTOS COMERCIALES
+        // 4. ACCESORIOS Y GARANTÍAS EXTENDIDAS VENDIDAS (Planes de garantía extendida en Ventas)
         $detallesProductos = $detalles->where('vendible_type', Producto::class);
-        $ventaAccesorios   = (float) $detallesProductos->sum('subtotal');
+        $esPlanGarantiaExt = function ($d): bool {
+            $texto = mb_strtolower(trim(($d->vendible?->categoria ?? '').' '.($d->vendible?->nombre ?? '')));
 
-        // 5. GARANTIAS REPORTADAS EN EL PERIODO
-        $queryGarantias = GarantiaCliente::whereBetween('created_at', [$inicio, $fin]);
-        if ($this->filtroSucursal !== 'todas') {
-            $queryGarantias->whereHas('almacenOrigen', function ($q) {
-                $q->where('sucursal_id', $this->filtroSucursal);
-            });
-        }
-        $garantiasUnidades = $queryGarantias->count();
+            return str_contains($texto, 'garant');
+        };
+
+        $detallesGarantiasExt = $detallesProductos->filter($esPlanGarantiaExt);
+        $detallesAccesorios   = $detallesProductos->reject($esPlanGarantiaExt);
+
+        $ventaAccesorios   = (float) $detallesAccesorios->sum('subtotal');
+        $garantiasUnidades = (int) $detallesGarantiasExt->sum('cantidad');
+
+        $minAnioVenta = Venta::min('created_at');
+        $anioMinimo = $minAnioVenta ? min(Carbon::parse($minAnioVenta)->year, Carbon::now()->year) : Carbon::now()->year;
+        $aniosDisponibles = range(Carbon::now()->year, $anioMinimo);
 
         // 6. DESEMPEÑO POR SUCURSALES (Dinámico según base de datos)
         $sucursalesList = Sucursal::activas()->orderBy('nombre')->get();
@@ -208,6 +212,7 @@ class Dashboard extends Component
             'ventaEquiposMonetario' => $ventaEquiposMonetario,
             'ventaAccesorios'       => $ventaAccesorios,
             'garantiasUnidades'     => $garantiasUnidades,
+            'aniosDisponibles'      => $aniosDisponibles,
             'ticketPromedio'        => $ticketPromedio,
             'sucursales'            => $sucursalesData,
             'sucursalesSelect'      => $sucursalesList,

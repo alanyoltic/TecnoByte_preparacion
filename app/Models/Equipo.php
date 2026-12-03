@@ -598,4 +598,9 @@ class Equipo extends Model
     {
         return $this->hasOne(\App\Models\Cargador::class, 'equipo_id');
     }
+
+    public function solicitudesPiezas(): HasMany
+    {
+        return $this->hasMany(\App\Models\SolicitudPieza::class, 'equipo_id');
+    }
 }

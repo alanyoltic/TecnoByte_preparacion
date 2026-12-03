@@ -89,7 +89,8 @@
                 || request()->routeIs('preparacion.inventario.*')
                 || request()->routeIs('preparacion.despachos-ventas*')
                 || request()->routeIs('transferencias.*')
-            ) && !request()->routeIs('inventario.piezas.solicitudes');
+            ) && !request()->routeIs('inventario.piezas.solicitudes') && !request()->routeIs('inventario.papelera');
+            $isPapelera   = request()->routeIs('inventario.papelera');
             $isUsuarios   = request()->routeIs('users.*') || request()->routeIs('register');
 
             $u = auth()->user();
@@ -98,14 +99,20 @@
             $isCEO = $roleSlug === 'ceo';
             $isAdmin = in_array($roleSlug, ['admin_sistema', 'sistemas']);
 
-            $isDeptoPrep   = ($deptoClave === 'PREPARACION' || $isAdmin || $isCEO);
-            $isDeptoVentas = ($deptoClave === 'VENTAS' || $isAdmin || $isCEO);
+            $isDeptoPrep   = ($deptoClave === 'PREPARACION' || $isAdmin);
+            $isDeptoVentas = ($deptoClave === 'VENTAS' || $isAdmin);
+            $ceoOcsPendientes = $isCEO
+                ? \App\Models\CompraInventario::where('estatus', 'PENDIENTE_CEO')->count()
+                : 0;
 
             // Preparacion
             $puedePrep   = $isDeptoPrep && $u && $u->tienePermiso('modulo.preparacion');
             $puedeEquipos      = $isDeptoPrep && $u && $u->tienePermiso('prep.equipos.ver');
             $puedeInv          = $isDeptoPrep && $u && $u->tienePermiso('prep.inventario.ver');
             $puedeInvGestion   = $isDeptoPrep && $u && $u->tienePermiso('prep.inventario.gestion');
+            $puedePapelera     = $isDeptoPrep && $u
+                && in_array(strtolower((string) $roleSlug), ['ceo', 'admin_sistema', 'sistemas', 'gerente', 'gerente_area', 'lider'], true)
+                && ($u->tienePermiso('prep.equipos.eliminar') || $u->tienePermiso('prep.inventario.gestion') || $isAdmin || $isCEO);
             $puedeLotes        = ($isDeptoPrep || in_array($roleSlug, ['ceo', 'admin'], true)) && $u && ($u->tienePermiso('prep.lotes.ver') || in_array($roleSlug, ['ceo', 'admin'], true));
             $puedeVerMisAsignaciones = $isDeptoPrep && $u && $u->tienePermiso('prep.equipos.ver') && in_array($roleSlug, ['lider', 'tecnico'], true);
 
@@ -186,7 +193,335 @@
         </a>
     </div>
 
+    @if($isCEO)
+    {{-- ===================== SIDEBAR EJECUTIVO EXCLUSIVO CEO (6 BLOQUES) ===================== --}}
 
+    {{-- 2. Aprobaciones de Compra --}}
+    <div class="px-3 mt-2">
+        <a
+            href="{{ route('ceo.aprobaciones') }}"
+            title="Aprobaciones de Compra"
+            class="{{ $linkBase }} {{ request()->routeIs('ceo.aprobaciones*')
+                ? 'bg-gradient-to-r from-[#1E3A8A] via-[#3B82F6] to-[#2563EB]
+                   text-white font-semibold
+                   drop-shadow-[0_0_6px_rgba(99,102,241,0.65)]
+                   border-blue-400/70
+                   shadow-[0_14px_35px_rgba(37,99,235,0.85)]'
+                : 'bg-white/10 dark:bg-slate-900/20
+                    text-slate-700 dark:text-slate-400
+                    hover:bg-white/20 dark:hover:bg-slate-900/30
+                    hover:text-slate-900 dark:hover:text-white' }}"
+            :class="sidebarOpen ? 'justify-between' : 'justify-center'"
+        >
+            <div class="flex items-center min-w-0">
+                <div class="relative flex items-center justify-center w-7 h-7 shrink-0">
+                    <svg class="{{ $iconBase }} group-[.bg-gradient-to-r]:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    @if($ceoOcsPendientes > 0)
+                        <span x-show="!sidebarOpen" class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#FF9521] ring-2 ring-slate-950"></span>
+                    @endif
+                </div>
+                <span class="{{ $labelBase }} truncate" x-show="sidebarOpen" x-transition>
+                    Aprobaciones
+                </span>
+            </div>
+            @if($ceoOcsPendientes > 0)
+                <span x-show="sidebarOpen" x-transition class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#FF9521] text-slate-950 shrink-0">
+                    {{ $ceoOcsPendientes }}
+                </span>
+            @endif
+        </a>
+    </div>
+
+    {{-- 3. Compras (Órdenes de Compra + Catálogo Global) --}}
+    @php
+        $ceoComprasItems = [
+            ['label' => 'Órdenes de Compra', 'href' => route('preparacion.compras')],
+            ['label' => 'Catálogo Global',   'href' => route('compras.catalogo')],
+        ];
+    @endphp
+    <div class="w-full mt-2 px-3"
+        x-data="{
+            id: 'ceo_compras',
+            popoverOpen: false,
+            popoverStyle: '',
+            triggerEl: null,
+            isOpen(){ return sidebarOpen && activeMenu === this.id; },
+            toggle(e){
+                if (sidebarOpen) { setMenu(this.id); return; }
+                if (this.popoverOpen) { this.popoverOpen = false; return; }
+                window.dispatchEvent(new CustomEvent('tb-close-popovers'));
+                this.triggerEl = e.currentTarget;
+                this.popoverOpen = true;
+                this.positionPopover();
+            },
+            positionPopover(){
+                this.$nextTick(() => {
+                    if (!this.triggerEl) return;
+                    const r = this.triggerEl.getBoundingClientRect();
+                    let top = r.top, left = r.right + 12;
+                    if (top + 140 > window.innerHeight - 12) top = Math.max(12, window.innerHeight - 152);
+                    this.popoverStyle = `top:${top}px; left:${left}px; width:240px;`;
+                });
+            },
+            closePopover(){ this.popoverOpen = false; },
+            closeAll(){ this.popoverOpen = false; }
+        }"
+        @tb-close-popovers.window="closePopover()"
+        @keydown.escape.window="closeAll()"
+        @resize.window="positionPopover()"
+        @scroll.window="positionPopover()"
+        x-effect="if(sidebarOpen) popoverOpen=false"
+    >
+        <button
+            type="button"
+            @click.stop="toggle($event)"
+            title="Compras"
+            class="{{ $linkBase }} {{ request()->routeIs('preparacion.compras*') || request()->routeIs('ventas.compras*') || request()->routeIs('compras.*')
+                ? 'bg-gradient-to-r from-[#1E3A8A] via-[#3B82F6] to-[#2563EB] text-white font-semibold border-blue-400/70 shadow-[0_14px_35px_rgba(37,99,235,0.85)]'
+                : 'bg-white/10 dark:bg-slate-900/20 text-slate-700 dark:text-slate-400 hover:bg-white/20 dark:hover:bg-slate-900/30 hover:text-slate-900 dark:hover:text-white' }}"
+            :class="sidebarOpen ? 'justify-between' : 'justify-center'"
+        >
+            <div class="flex items-center">
+                <div class="flex items-center justify-center w-7 h-7">
+                    <svg class="{{ $iconBase }} group-[.bg-gradient-to-r]:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
+                    </svg>
+                </div>
+                <span class="{{ $labelBase }}" x-show="sidebarOpen" x-transition>Compras</span>
+            </div>
+            <svg class="w-4 h-4 text-slate-400" fill="currentColor" viewBox="0 0 20 20" x-show="sidebarOpen" x-transition :class="isOpen() ? 'rotate-180' : ''" style="transition: transform .2s ease;">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+
+        <div x-show="isOpen()" x-transition class="mt-2 space-y-1 pl-2">
+            <div class="rounded-2xl border bg-white/60 dark:bg-slate-950/40 border-slate-200/70 dark:border-white/10 backdrop-blur-xl overflow-x-hidden">
+                @foreach($ceoComprasItems as $it)
+                    <a href="{{ $it['href'] }}" class="block px-4 py-2.5 text-[0.80rem] text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white transition-colors duration-150">
+                        {{ $it['label'] }}
+                    </a>
+                @endforeach
+            </div>
+        </div>
+
+        <template x-teleport="body">
+            <div x-cloak x-show="popoverOpen && !sidebarOpen" x-transition.opacity.duration.150ms @click.outside="popoverOpen=false" class="fixed z-[999999] pointer-events-auto" :style="popoverStyle">
+                <div class="rounded-2xl border bg-white/60 dark:bg-slate-950/40 border-slate-200/70 dark:border-white/10 shadow-[0_18px_45px_rgba(15,23,42,0.65)] backdrop-blur-xl overflow-hidden">
+                    <div class="px-3 pt-1.5 pb-2 border-b border-slate-100 dark:border-slate-800">
+                        <span class="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Compras</span>
+                    </div>
+                    @foreach($ceoComprasItems as $it)
+                        <a href="{{ $it['href'] }}" class="block px-4 py-3 text-[0.80rem] text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white transition-colors duration-150">
+                            {{ $it['label'] }}
+                        </a>
+                    @endforeach
+                </div>
+            </div>
+        </template>
+    </div>
+
+    {{-- 4. Estadísticas (Resumen por Modelos) --}}
+    <div class="px-3 mt-2">
+        <a
+            href="{{ route('preparacion.estadisticas-equipos') }}"
+            title="Estadísticas de Modelos"
+            class="{{ $linkBase }} {{ $isEstadisticas
+                ? 'bg-gradient-to-r from-[#1E3A8A] via-[#3B82F6] to-[#2563EB] text-white font-semibold border-blue-400/70 shadow-[0_14px_35px_rgba(37,99,235,0.85)]'
+                : 'bg-white/10 dark:bg-slate-900/20 text-slate-700 dark:text-slate-400 hover:bg-white/20 dark:hover:bg-slate-900/30 hover:text-slate-900 dark:hover:text-white' }}"
+            :class="sidebarOpen ? 'justify-start' : 'justify-center'"
+        >
+            <div class="flex items-center justify-center w-7 h-7">
+                <svg class="{{ $iconBase }} group-[.bg-gradient-to-r]:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                </svg>
+            </div>
+            <span class="{{ $labelBase }}" x-show="sidebarOpen" x-transition>Estadísticas</span>
+        </a>
+    </div>
+
+    {{-- 5. Ventas (Solo consulta financiera: Historial + Corte de Caja) --}}
+    @php
+        $ceoVentasItems = [
+            ['label' => 'Historial de Ventas', 'href' => route('ventas.historial')],
+            ['label' => 'Corte de Caja',       'href' => route('ventas.caja')],
+        ];
+    @endphp
+    <div class="w-full mt-2 px-3"
+        x-data="{
+            id: 'ceo_ventas',
+            popoverOpen: false,
+            popoverStyle: '',
+            triggerEl: null,
+            isOpen(){ return sidebarOpen && activeMenu === this.id; },
+            toggle(e){
+                if (sidebarOpen) { setMenu(this.id); return; }
+                if (this.popoverOpen) { this.popoverOpen = false; return; }
+                window.dispatchEvent(new CustomEvent('tb-close-popovers'));
+                this.triggerEl = e.currentTarget;
+                this.popoverOpen = true;
+                this.positionPopover();
+            },
+            positionPopover(){
+                this.$nextTick(() => {
+                    if (!this.triggerEl) return;
+                    const r = this.triggerEl.getBoundingClientRect();
+                    let top = r.top, left = r.right + 12;
+                    if (top + 140 > window.innerHeight - 12) top = Math.max(12, window.innerHeight - 152);
+                    this.popoverStyle = `top:${top}px; left:${left}px; width:240px;`;
+                });
+            },
+            closePopover(){ this.popoverOpen = false; },
+            closeAll(){ this.popoverOpen = false; }
+        }"
+        @tb-close-popovers.window="closePopover()"
+        @keydown.escape.window="closeAll()"
+        @resize.window="positionPopover()"
+        @scroll.window="positionPopover()"
+        x-effect="if(sidebarOpen) popoverOpen=false"
+    >
+        <button
+            type="button"
+            @click.stop="toggle($event)"
+            title="Ventas"
+            class="{{ $linkBase }} {{ request()->routeIs('ventas.historial*') || request()->routeIs('ventas.caja*')
+                ? 'bg-gradient-to-r from-[#1E3A8A] via-[#3B82F6] to-[#2563EB] text-white font-semibold border-blue-400/70 shadow-[0_14px_35px_rgba(37,99,235,0.85)]'
+                : 'bg-white/10 dark:bg-slate-900/20 text-slate-700 dark:text-slate-400 hover:bg-white/20 dark:hover:bg-slate-900/30 hover:text-slate-900 dark:hover:text-white' }}"
+            :class="sidebarOpen ? 'justify-between' : 'justify-center'"
+        >
+            <div class="flex items-center">
+                <div class="flex items-center justify-center w-7 h-7">
+                    <svg class="{{ $iconBase }} group-[.bg-gradient-to-r]:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                </div>
+                <span class="{{ $labelBase }}" x-show="sidebarOpen" x-transition>Ventas</span>
+            </div>
+            <svg class="w-4 h-4 text-slate-400" fill="currentColor" viewBox="0 0 20 20" x-show="sidebarOpen" x-transition :class="isOpen() ? 'rotate-180' : ''" style="transition: transform .2s ease;">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+
+        <div x-show="isOpen()" x-transition class="mt-2 space-y-1 pl-2">
+            <div class="rounded-2xl border bg-white/60 dark:bg-slate-950/40 border-slate-200/70 dark:border-white/10 backdrop-blur-xl overflow-x-hidden">
+                @foreach($ceoVentasItems as $it)
+                    <a href="{{ $it['href'] }}" class="block px-4 py-2.5 text-[0.80rem] text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white transition-colors duration-150">
+                        {{ $it['label'] }}
+                    </a>
+                @endforeach
+            </div>
+        </div>
+
+        <template x-teleport="body">
+            <div x-cloak x-show="popoverOpen && !sidebarOpen" x-transition.opacity.duration.150ms @click.outside="popoverOpen=false" class="fixed z-[999999] pointer-events-auto" :style="popoverStyle">
+                <div class="rounded-2xl border bg-white/60 dark:bg-slate-950/40 border-slate-200/70 dark:border-white/10 shadow-[0_18px_45px_rgba(15,23,42,0.65)] backdrop-blur-xl overflow-hidden">
+                    <div class="px-3 pt-1.5 pb-2 border-b border-slate-100 dark:border-slate-800">
+                        <span class="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Ventas</span>
+                    </div>
+                    @foreach($ceoVentasItems as $it)
+                        <a href="{{ $it['href'] }}" class="block px-4 py-3 text-[0.80rem] text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white transition-colors duration-150">
+                            {{ $it['label'] }}
+                        </a>
+                    @endforeach
+                </div>
+            </div>
+        </template>
+    </div>
+
+    {{-- 6. Usuarios --}}
+    @php
+        $ceoUsuariosItems = [
+            ['label' => 'Gestión de Usuarios', 'href' => route('users.index')],
+            ['label' => 'Crear Usuario',       'href' => route('register')],
+        ];
+    @endphp
+    <div class="w-full mt-2 px-3"
+        x-data="{
+            id: 'ceo_usuarios',
+            popoverOpen: false,
+            popoverStyle: '',
+            triggerEl: null,
+            isOpen(){ return sidebarOpen && activeMenu === this.id; },
+            toggle(e){
+                if (sidebarOpen) { setMenu(this.id); return; }
+                if (this.popoverOpen) { this.popoverOpen = false; return; }
+                window.dispatchEvent(new CustomEvent('tb-close-popovers'));
+                this.triggerEl = e.currentTarget;
+                this.popoverOpen = true;
+                this.positionPopover();
+            },
+            positionPopover(){
+                this.$nextTick(() => {
+                    if (!this.triggerEl) return;
+                    const r = this.triggerEl.getBoundingClientRect();
+                    let top = r.top, left = r.right + 12;
+                    if (top + 140 > window.innerHeight - 12) top = Math.max(12, window.innerHeight - 152);
+                    this.popoverStyle = `top:${top}px; left:${left}px; width:240px;`;
+                });
+            },
+            closePopover(){ this.popoverOpen = false; },
+            closeAll(){ this.popoverOpen = false; }
+        }"
+        @tb-close-popovers.window="closePopover()"
+        @keydown.escape.window="closeAll()"
+        @resize.window="positionPopover()"
+        @scroll.window="positionPopover()"
+        x-effect="if(sidebarOpen) popoverOpen=false"
+    >
+        <button
+            type="button"
+            @click.stop="toggle($event)"
+            title="Usuarios"
+            class="{{ $linkBase }} {{ $isUsuarios
+                ? 'bg-gradient-to-r from-[#1E3A8A] via-[#3B82F6] to-[#2563EB] text-white font-semibold border-blue-400/70 shadow-[0_14px_35px_rgba(37,99,235,0.85)]'
+                : 'bg-white/10 dark:bg-slate-900/20 text-slate-700 dark:text-slate-400 hover:bg-white/20 dark:hover:bg-slate-900/30 hover:text-slate-900 dark:hover:text-white' }}"
+            :class="sidebarOpen ? 'justify-between' : 'justify-center'"
+        >
+            <div class="flex items-center">
+                <div class="flex items-center justify-center w-7 h-7">
+                    <svg class="{{ $iconBase }} group-[.bg-gradient-to-r]:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
+                    </svg>
+                </div>
+                <span class="{{ $labelBase }}" x-show="sidebarOpen" x-transition>Usuarios</span>
+            </div>
+            <svg class="w-4 h-4 text-slate-400" fill="currentColor" viewBox="0 0 20 20" x-show="sidebarOpen" x-transition :class="isOpen() ? 'rotate-180' : ''" style="transition: transform .2s ease;">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+
+        <div x-show="isOpen()" x-transition class="mt-2 space-y-1 pl-2">
+            <div class="rounded-2xl border bg-white/60 dark:bg-slate-950/40 border-slate-200/70 dark:border-white/10 backdrop-blur-xl overflow-x-hidden">
+                @foreach($ceoUsuariosItems as $it)
+                    <a href="{{ $it['href'] }}" class="block px-4 py-2.5 text-[0.80rem] text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white transition-colors duration-150">
+                        {{ $it['label'] }}
+                    </a>
+                @endforeach
+            </div>
+        </div>
+
+        <template x-teleport="body">
+            <div x-cloak x-show="popoverOpen && !sidebarOpen" x-transition.opacity.duration.150ms @click.outside="popoverOpen=false" class="fixed z-[999999] pointer-events-auto" :style="popoverStyle">
+                <div class="rounded-2xl border bg-white/60 dark:bg-slate-950/40 border-slate-200/70 dark:border-white/10 shadow-[0_18px_45px_rgba(15,23,42,0.65)] backdrop-blur-xl overflow-hidden">
+                    <div class="px-3 pt-1.5 pb-2 border-b border-slate-100 dark:border-slate-800">
+                        <span class="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Usuarios</span>
+                    </div>
+                    @foreach($ceoUsuariosItems as $it)
+                        <a href="{{ $it['href'] }}" class="block px-4 py-3 text-[0.80rem] text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white transition-colors duration-150">
+                            {{ $it['label'] }}
+                        </a>
+                    @endforeach
+                </div>
+            </div>
+        </template>
+    </div>
+
+    @else
     {{-- ===================== ESTADISTICAS (Gerente Preparación) ===================== --}}
     @if($puedeInvGestion)
     <div class="px-3 mt-2">
@@ -1825,8 +2160,41 @@
     </div>
     @endif
 
+    @endif {{-- Fin @if($isCEO) ... @else --}}
+
 </nav>
 
+        {{-- ===================== PAPELERA DE EQUIPOS (Gerente y Líder) ===================== --}}
+        @if(!$isCEO && $puedePapelera)
+        <div class="px-3 pt-2">
+            <a
+                href="{{ route('inventario.papelera') }}"
+                title="Papelera de Equipos"
+                class="{{ $linkBase }} {{ $isPapelera
+                    ? 'bg-gradient-to-r from-[#FF9521] via-amber-500 to-orange-500
+                       text-white font-semibold
+                       border-amber-300/70
+                       shadow-[0_10px_28px_rgba(255,149,33,0.45)]'
+                    : 'bg-white/10 dark:bg-slate-900/20
+                        text-slate-700 dark:text-slate-400
+                        hover:bg-rose-500/10 dark:hover:bg-rose-500/15
+                        hover:text-rose-600 dark:hover:text-rose-400' }}"
+                :class="sidebarOpen ? 'justify-start' : 'justify-center'"
+            >
+                <div class="flex items-center justify-center w-7 h-7">
+                    <svg class="w-5 h-5 flex-shrink-0 transition-colors duration-200 {{ $isPapelera ? 'text-white' : 'text-slate-400 group-hover:text-rose-400' }}"
+                         fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                    </svg>
+                </div>
+
+                <span class="{{ $labelBase }}" x-show="sidebarOpen" x-transition>
+                    Papelera
+                </span>
+            </a>
+        </div>
+        @endif
 
         {{-- FOOTER / PERFIL + MODO OSCURO (teleport) --}}
         <div

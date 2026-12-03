@@ -144,6 +144,19 @@
                                     @else
                                         <span class="px-2 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">{{ $compra->estatus }}</span>
                                     @endif
+                                    @php
+                                        $notasAjusteOc = \App\Services\LoteAjusteService::extraerNotasAjuste($compra->notas);
+                                    @endphp
+                                    @if(!empty($notasAjusteOc))
+                                        <div class="mt-1">
+                                            <span
+                                                class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FF9521]/15 text-[#FF9521] border border-[#FF9521]/30 cursor-help"
+                                                title="{{ implode(' | ', $notasAjusteOc) }}"
+                                            >
+                                                Lote ajustado ({{ count($notasAjusteOc) }})
+                                            </span>
+                                        </div>
+                                    @endif
                                 </td>
                                 <td class="px-5 py-3 text-right">
                                     <div class="flex items-center justify-end gap-3">
@@ -170,7 +183,7 @@
                                             <a href="{{ route('ceo.aprobaciones.revision', $compra->id) }}" class="inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-600/20 transition">
                                                 Revisar Orden →
                                             </a>
-                                        @elseif($compra->estatus === 'APROBADA' && optional(Auth::user()->role)->slug !== 'ceo' && Auth::id() === $compra->registrado_por_id)
+                                        @elseif($compra->estatus === 'APROBADA' && optional(Auth::user()->role)->slug !== 'ceo' && (Auth::id() === $compra->registrado_por_id || Auth::user()->tienePermiso($compra->area === 'VENTAS' ? 'ventas.compras.ver' : 'prep.compras.ver') || ($compra->area === 'PREPARACION' && Auth::user()->tienePermiso('prep.inventario.gestion'))))
                                             <a href="{{ route('compras.recepcion', $compra->id) }}" class="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 shadow-sm transition">
                                                 <svg class="w-3.5 h-3.5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
                                                 Recibir Mercancía

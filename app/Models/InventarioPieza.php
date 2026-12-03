@@ -81,8 +81,7 @@ class InventarioPieza extends Model
 
     public function scopePorCatalogo($query, int $catalogoPiezaId)
     {
-        return $query->where('catalogo_pieza_id', 'codigo_interno',
-        'especificaciones_tecnicas', $catalogoPiezaId);
+        return $query->where('catalogo_pieza_id', $catalogoPiezaId);
     }
 
     // ── Helpers de estado ─────────────────────────────────────────────

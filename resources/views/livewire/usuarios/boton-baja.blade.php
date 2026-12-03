@@ -77,6 +77,13 @@
                     </div>
                 </div>
 
+                @if($piezasAsignadasPendientes > 0)
+                    <div class="rounded-xl border border-[#FF9521]/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                        Este usuario tiene <strong>{{ $piezasAsignadasPendientes }} pieza(s) surtida(s)</strong> pendientes por instalar.
+                        Al confirmar la baja se reasignarán automáticamente al técnico seleccionado.
+                    </div>
+                @endif
+
                 {{-- Select de Técnico Heredero --}}
                 <div class="space-y-1.5">
                     <label class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">

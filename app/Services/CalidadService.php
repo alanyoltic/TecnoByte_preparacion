@@ -74,8 +74,9 @@ class CalidadService
                 cambios: ['estatus_area' => Equipo::AREA_FINALIZADO]
             );
 
-            // Aprobar formalmente los puntos del técnico (de EN_REVISION a APROBADO)
+            // Aprobar formalmente los puntos pendientes de Calidad (sin sobreescribir fecha de los ya aprobados)
             \App\Models\PuntoTecnico::where('asignacion_equipo_id', $ae->id)
+                ->where('estatus', '!=', \App\Models\PuntoTecnico::ESTATUS_APROBADO)
                 ->update([
                     'estatus' => \App\Models\PuntoTecnico::ESTATUS_APROBADO,
                     'aprobado_en' => now(),
@@ -179,8 +180,9 @@ class CalidadService
                 cambios: ['estatus_area' => Equipo::AREA_EN_PROCESO]
             );
 
-            // Cambiar los puntos a RECHAZADO para mantener historial de origen sin sumar a la meta
+            // Cambiar a RECHAZADO solo los puntos en revisión (respetando puntos ya aprobados de preparación previa)
             \App\Models\PuntoTecnico::where('asignacion_equipo_id', $ae->id)
+                ->where('estatus', \App\Models\PuntoTecnico::ESTATUS_EN_REVISION)
                 ->update([
                     'estatus' => \App\Models\PuntoTecnico::ESTATUS_RECHAZADO,
                 ]);

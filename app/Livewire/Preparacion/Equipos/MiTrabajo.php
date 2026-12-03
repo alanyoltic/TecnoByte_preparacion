@@ -77,6 +77,14 @@ class MiTrabajo extends Component
 
     public bool $requiereCableBateria = false; // checkbox para cable de batería
 
+    /** Lista dinámica de piezas dañadas seleccionadas para un equipo (multi-pieza híbrida) */
+    public array $piezasSolicitadas = [];
+
+    /** Equipo y piezas fallidas marcadas al confirmar instalación en paquete */
+    public ?int $piezaEquipoId = null;
+
+    public array $piezasFallidasIds = [];
+
     // ── Búsqueda de equipo por serie ─────────────────────────────────────
     public string $busquedaSerie = '';
 
@@ -216,6 +224,12 @@ class MiTrabajo extends Component
     }
 
     #[Computed]
+    public function solicitudesPiezaAgrupadas()
+    {
+        return $this->solicitudesPieza->groupBy(fn ($s) => $s->equipo_id ?: ('ae_'.$s->asignacion_equipo_id));
+    }
+
+    #[Computed]
     public function solicitudPiezaActual(): ?SolicitudPieza
     {
         if (! $this->solicitudPiezaId) {
@@ -223,6 +237,21 @@ class MiTrabajo extends Component
         }
 
         return SolicitudPieza::with(['equipo', 'catalogoPieza', 'inventarioPieza.almacen'])->find($this->solicitudPiezaId);
+    }
+
+    #[Computed]
+    public function solicitudesPaqueteActual()
+    {
+        if ($this->piezaEquipoId) {
+            return SolicitudPieza::where('equipo_id', $this->piezaEquipoId)
+                ->where('reasignado_a_id', Auth::id())
+                ->where('estatus', SolicitudPieza::SURTIDA_INVENTARIO)
+                ->with(['equipo', 'catalogoPieza', 'inventarioPieza.almacen'])
+                ->orderBy('id')
+                ->get();
+        }
+
+        return $this->solicitudPiezaActual ? collect([$this->solicitudPiezaActual]) : collect();
     }
 
     #[Computed]
@@ -234,12 +263,14 @@ class MiTrabajo extends Component
         }
 
         return CatalogoPieza::activos()
+            ->select(['id', 'nombre', 'categoria', 'especificacion'])
+            ->withSum('inventarioDisponible as stock_disponible', 'cantidad_disponible')
             ->when($this->filtroCategoriaPieza, fn ($q) => $q->where('categoria', $this->filtroCategoriaPieza)
             )
             ->when($this->busquedaPieza, fn ($q) => $q->where('nombre', 'like', '%'.$this->busquedaPieza.'%')
             )
             ->orderBy('nombre')
-            ->get(['id', 'nombre', 'categoria', 'especificacion']);
+            ->get();
     }
 
     #[Computed]
@@ -532,6 +563,8 @@ class MiTrabajo extends Component
         $this->descripcionPiezaLibre = '';
         $this->fuentePieza = 'stock';
         $this->categoriaPiezaLibre = '';
+        $this->requiereCableBateria = false;
+        $this->piezasSolicitadas = [];
         $this->error = '';
         $this->vista = 'terminar';
     }
@@ -545,7 +578,108 @@ class MiTrabajo extends Component
         $this->categoriaPiezaLibre = '';
         $this->descripcionPiezaLibre = '';
         $this->cantidadPieza = 1;
+        $this->requiereCableBateria = false;
         $this->error = '';
+    }
+
+    public function agregarPiezaALista(): void
+    {
+        $this->error = '';
+
+        $item = $this->construirItemPiezaActual();
+        if (! $item) {
+            return;
+        }
+
+        if ($item['modo'] === 'catalogo') {
+            foreach ($this->piezasSolicitadas as $idx => $existente) {
+                if (($existente['catalogo_pieza_id'] ?? null) === $item['catalogo_pieza_id']) {
+                    $this->piezasSolicitadas[$idx]['cantidad'] = min(99, (int) $existente['cantidad'] + $item['cantidad']);
+                    $this->limpiarSelectorPiezaActual();
+                    $this->dispatch('toast', type: 'info', message: 'Cantidad sumada a la pieza ya listada.');
+
+                    return;
+                }
+            }
+        }
+
+        $this->piezasSolicitadas[] = $item;
+        $this->limpiarSelectorPiezaActual();
+    }
+
+    public function quitarPiezaDeLista(int $index): void
+    {
+        unset($this->piezasSolicitadas[$index]);
+        $this->piezasSolicitadas = array_values($this->piezasSolicitadas);
+    }
+
+    private function construirItemPiezaActual(): ?array
+    {
+        $cantidad = (int) $this->cantidadPieza;
+        if ($cantidad < 1 || $cantidad > 99) {
+            $this->error = 'La cantidad debe ser entre 1 y 99.';
+
+            return null;
+        }
+
+        if ($this->fuentePieza === 'stock') {
+            if (! $this->catalogoPiezaId) {
+                $this->error = 'Selecciona una pieza del catálogo.';
+
+                return null;
+            }
+
+            $pieza = CatalogoPieza::find($this->catalogoPiezaId);
+            if (! $pieza) {
+                $this->error = 'La pieza seleccionada no existe en el catálogo.';
+
+                return null;
+            }
+
+            return [
+                'modo' => 'catalogo',
+                'catalogo_pieza_id' => $pieza->id,
+                'nombre' => $pieza->nombre,
+                'categoria' => $pieza->categoria,
+                'especificacion' => $pieza->especificacion,
+                'detalle_libre' => null,
+                'cantidad' => $cantidad,
+                'requiere_cable_bateria' => (bool) ($pieza->categoria === 'Batería' && $this->requiereCableBateria),
+                'stock_disponible' => $pieza->stockDisponible(),
+            ];
+        }
+
+        $cat = trim($this->categoriaPiezaLibre);
+        if ($cat === '') {
+            $this->error = 'Indica la categoría de la pieza que se necesita.';
+
+            return null;
+        }
+
+        $detalle = trim($this->descripcionPiezaLibre) ?: null;
+
+        return [
+            'modo' => 'libre',
+            'catalogo_pieza_id' => null,
+            'nombre' => SolicitudPieza::formatearDescripcionSolicitada($cat, $detalle) ?? $cat,
+            'categoria' => $cat,
+            'especificacion' => $detalle,
+            'detalle_libre' => $detalle,
+            'cantidad' => $cantidad,
+            'requiere_cable_bateria' => (bool) ($cat === 'Batería' && $this->requiereCableBateria),
+            'stock_disponible' => 0,
+        ];
+    }
+
+    private function limpiarSelectorPiezaActual(): void
+    {
+        $this->catalogoPiezaId = null;
+        $this->busquedaPieza = '';
+        $this->filtroCategoriaPieza = '';
+        $this->categoriaPiezaLibre = '';
+        $this->descripcionPiezaLibre = '';
+        $this->cantidadPieza = 1;
+        $this->requiereCableBateria = false;
     }
 
     public function abrirModalEliminar(int $asignacionEquipoId): void
@@ -604,19 +738,8 @@ class MiTrabajo extends Component
 
         try {
             DB::transaction(function () use ($ae) {
-                // Liberar reservas de inventario de solicitudes pendientes
-                foreach ($ae->solicitudesPiezas as $sol) {
-                    if ($sol->inventario_pieza_id && $sol->estatus === \App\Models\SolicitudPieza::SURTIDA_INVENTARIO) {
-                        $pieza = \App\Models\InventarioPieza::find($sol->inventario_pieza_id);
-                        $cantidad = max(1, (int) $sol->cantidad);
-                        if ($pieza && $pieza->cantidad_reservada > 0) {
-                            $devolver = min($cantidad, $pieza->cantidad_reservada);
-                            $pieza->decrement('cantidad_reservada', $devolver);
-                            $pieza->increment('cantidad_disponible', $devolver);
-                            $pieza->actualizarEstatus();
-                        }
-                    }
-                }
+                // Liberar cualquier reserva de inventario (APARTADA, COMPRADA o SURTIDA_INVENTARIO)
+                SolicitudPieza::liberarReservasDeEquipo((int) $ae->equipo_id, (int) $ae->id);
 
                 \App\Models\PuntoTecnico::where('asignacion_equipo_id', $ae->id)->delete();
                 \App\Models\SolicitudPieza::where('asignacion_equipo_id', $ae->id)->delete();
@@ -735,31 +858,64 @@ class MiTrabajo extends Component
         }
 
         $this->solicitudPiezaId = $solicitudId;
+        $this->piezaEquipoId = $solicitud->equipo_id ?: null;
+        $this->piezasFallidasIds = [];
         $this->error = '';
         $this->vista = 'confirmar_pieza';
-        unset($this->solicitudPiezaActual, $this->solicitudesPieza);
+        unset($this->solicitudPiezaActual, $this->solicitudesPieza, $this->solicitudesPaqueteActual);
+    }
+
+    public function verConfirmarPaqueteEquipo(int $equipoId): void
+    {
+        $this->autorizarTrabajo();
+
+        $primera = SolicitudPieza::where('equipo_id', $equipoId)
+            ->where('reasignado_a_id', Auth::id())
+            ->where('estatus', SolicitudPieza::SURTIDA_INVENTARIO)
+            ->orderBy('id')
+            ->first();
+
+        if (! $primera) {
+            return;
+        }
+
+        $this->solicitudPiezaId = $primera->id;
+        $this->piezaEquipoId = $equipoId;
+        $this->piezasFallidasIds = [];
+        $this->error = '';
+        $this->vista = 'confirmar_pieza';
+        unset($this->solicitudPiezaActual, $this->solicitudesPieza, $this->solicitudesPaqueteActual);
     }
 
     public function iniciarInstalacionPieza(): void
     {
         $this->autorizarTrabajo();
 
-        $solicitud = SolicitudPieza::where('id', $this->solicitudPiezaId)
-            ->where('reasignado_a_id', Auth::id())
-            ->where('estatus', SolicitudPieza::SURTIDA_INVENTARIO)
-            ->whereNull('iniciada_instalacion_en')
-            ->first();
+        if ($this->piezaEquipoId) {
+            $iniciadas = SolicitudPieza::iniciarPaqueteEquipo($this->piezaEquipoId, Auth::id());
+            if ($iniciadas === 0) {
+                return;
+            }
+        } else {
+            $solicitud = SolicitudPieza::where('id', $this->solicitudPiezaId)
+                ->where('reasignado_a_id', Auth::id())
+                ->where('estatus', SolicitudPieza::SURTIDA_INVENTARIO)
+                ->whereNull('iniciada_instalacion_en')
+                ->first();
 
-        if (! $solicitud) {
-            return;
+            if (! $solicitud) {
+                return;
+            }
+
+            $solicitud->update(['iniciada_instalacion_en' => now()]);
         }
-
-        $solicitud->update(['iniciada_instalacion_en' => now()]);
 
         // Volver a la lista para que el técnico pueda trabajar en otros equipos
         $this->solicitudPiezaId = null;
+        $this->piezaEquipoId = null;
+        $this->piezasFallidasIds = [];
         $this->vista = 'lista';
-        unset($this->solicitudPiezaActual, $this->solicitudesPieza);
+        unset($this->solicitudPiezaActual, $this->solicitudesPieza, $this->solicitudesPaqueteActual);
         $this->dispatch('toast', type: 'success', message: 'Instalación iniciada. Cuando termines, vuelve aquí para confirmar el resultado.');
     }
 
@@ -767,44 +923,67 @@ class MiTrabajo extends Component
     {
         $this->autorizarTrabajo();
 
-        $solicitud = SolicitudPieza::with(['equipo', 'asignacionEquipo', 'intentoActual'])
-            ->where('id', $this->solicitudPiezaId)
-            ->where('reasignado_a_id', Auth::id())
-            ->where('estatus', SolicitudPieza::SURTIDA_INVENTARIO)
-            ->first();
-
-        if (! $solicitud) {
+        $paquete = $this->solicitudesPaqueteActual;
+        if ($paquete->isEmpty()) {
             return;
         }
 
-        if (! $solicitud->fueIniciada()) {
+        if ($paquete->contains(fn ($s) => ! $s->fueIniciada())) {
             $this->dispatch('toast', type: 'error', message: 'Debes iniciar la instalación antes de confirmar.');
 
             return;
         }
 
         try {
-            $solicitud->finalizarInstalacionPorTecnico(Auth::id(), $funciono, null);
+            if ($this->piezaEquipoId && $paquete->count() > 1) {
+                $fallidas = $funciono ? [] : array_map('intval', $this->piezasFallidasIds);
+                if (! $funciono && empty($fallidas)) {
+                    $fallidas = $paquete->pluck('id')->all();
+                }
 
-            $mensaje = $funciono
-                ? 'Pieza instalada. El equipo pasó a Calidad y se registraron tus puntos.'
-                : 'La pieza no funcionó. El encargado recibirá una alerta para asignarte otra pieza.';
+                $res = SolicitudPieza::finalizarInstalacionPaquete($this->piezaEquipoId, Auth::id(), $fallidas, null);
 
-            $this->dispatch('toast', type: 'success', message: $mensaje);
+                $mensaje = ($res['paso_a_calidad'] ?? false)
+                    ? 'Todas las piezas quedaron instaladas. El equipo pasó a Calidad y se registraron tus puntos.'
+                    : 'Confirmación registrada. Quedan '.$res['pendientes_restantes'].' pieza(s) pendiente(s) por resolver.';
+
+                $this->dispatch('toast', type: ($res['paso_a_calidad'] ?? false) ? 'success' : 'warning', message: $mensaje);
+            } else {
+                $solicitud = $paquete->first();
+                $solicitud->finalizarInstalacionPorTecnico(Auth::id(), $funciono, null);
+
+                $pendientes = $solicitud->equipo_id
+                    ? SolicitudPieza::where('equipo_id', $solicitud->equipo_id)->whereIn('estatus', SolicitudPieza::ESTATUS_ACTIVOS)->count()
+                    : 0;
+
+                if ($funciono) {
+                    $mensaje = $pendientes > 0
+                        ? "Pieza confirmada. Aún quedan {$pendientes} pieza(s) pendiente(s) en este equipo antes de Calidad."
+                        : 'Pieza instalada. El equipo pasó a Calidad y se registraron tus puntos.';
+                } else {
+                    $mensaje = 'La pieza no funcionó. El encargado recibirá una alerta para asignarte otra pieza.';
+                }
+
+                $this->dispatch('toast', type: $funciono ? 'success' : 'warning', message: $mensaje);
+            }
         } catch (\Throwable $e) {
             $this->dispatch('toast', type: 'error', message: 'Error: '.$e->getMessage());
         }
 
         $this->solicitudPiezaId = null;
+        $this->piezaEquipoId = null;
+        $this->piezasFallidasIds = [];
         $this->vista = 'lista';
-        unset($this->solicitudesPieza, $this->solicitudPiezaActual);
+        unset($this->solicitudesPieza, $this->solicitudPiezaActual, $this->solicitudesPaqueteActual);
     }
 
     public function volverDesdePieza(): void
     {
         $this->solicitudPiezaId = null;
+        $this->piezaEquipoId = null;
+        $this->piezasFallidasIds = [];
         $this->vista = 'lista';
-        unset($this->solicitudesPieza, $this->solicitudPiezaActual);
+        unset($this->solicitudesPieza, $this->solicitudPiezaActual, $this->solicitudesPaqueteActual);
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -1186,19 +1365,37 @@ class MiTrabajo extends Component
 
         $this->error = '';
 
+        $itemsPiezas = [];
         if ($this->camino === 'PIEZA_PENDIENTE') {
-            if ($this->fuentePieza === 'stock' && ! $this->catalogoPiezaId) {
-                $this->error = 'Selecciona la pieza del catálogo.';
+            $itemsPiezas = $this->piezasSolicitadas;
 
-                return;
-            }
-            if ($this->fuentePieza === 'libre' && empty(trim($this->categoriaPiezaLibre))) {
-                $this->error = 'Indica la categoría de la pieza que se necesita.';
+            // Si dejó una pieza seleccionada en el formulario sin pulsar "Agregar", incorporarla automáticamente
+            $tieneSeleccionActiva = ($this->fuentePieza === 'stock' && $this->catalogoPiezaId)
+                || ($this->fuentePieza === 'libre' && trim($this->categoriaPiezaLibre) !== '');
 
-                return;
+            if ($tieneSeleccionActiva) {
+                $actual = $this->construirItemPiezaActual();
+                if (! $actual) {
+                    return;
+                }
+
+                $duplicadoEnLista = false;
+                if ($actual['modo'] === 'catalogo') {
+                    foreach ($itemsPiezas as $idx => $ex) {
+                        if (($ex['catalogo_pieza_id'] ?? null) === $actual['catalogo_pieza_id']) {
+                            $itemsPiezas[$idx]['cantidad'] = min(99, (int) $ex['cantidad'] + $actual['cantidad']);
+                            $duplicadoEnLista = true;
+                            break;
+                        }
+                    }
+                }
+                if (! $duplicadoEnLista) {
+                    $itemsPiezas[] = $actual;
+                }
             }
-            if ($this->cantidadPieza < 1 || $this->cantidadPieza > 99) {
-                $this->error = 'La cantidad debe ser entre 1 y 99.';
+
+            if (empty($itemsPiezas)) {
+                $this->error = 'Selecciona o agrega al menos una pieza dañada antes de terminar el equipo.';
 
                 return;
             }
@@ -1229,6 +1426,18 @@ class MiTrabajo extends Component
             return;
         }
 
+        if ($this->camino !== 'PIEZA_PENDIENTE') {
+            $solicitudesActivas = SolicitudPieza::where('equipo_id', $equipo->id)
+                ->whereIn('estatus', SolicitudPieza::ESTATUS_ACTIVOS)
+                ->count();
+
+            if ($solicitudesActivas > 0) {
+                $this->error = "Este equipo todavía tiene {$solicitudesActivas} solicitud(es) de pieza activa(s). Primero deben instalarse o cancelarse desde Gestión de Solicitudes.";
+
+                return;
+            }
+        }
+
         [$estatusCiclo, $estatusArea, $almacenId] = match ($this->camino) {
             'COMPLETADO'     => ['CALIDAD',     'EN_CALIDAD',        Almacen::CALIDAD],
             'PIEZA_PENDIENTE'=> ['PREPARACION', 'PENDIENTE_PIEZA',   Almacen::PIEZAS_PENDIENTES],
@@ -1238,7 +1447,7 @@ class MiTrabajo extends Component
         };
 
         try {
-            DB::transaction(function () use ($ae, $equipo, $estatusCiclo, $estatusArea, $almacenId) {
+            DB::transaction(function () use ($ae, $equipo, $estatusCiclo, $estatusArea, $almacenId, $itemsPiezas) {
                 // COMPLETADO en UI → EN_CALIDAD en DB (espera validación de calidad)
                 $caminoDB = $this->camino === 'COMPLETADO'
                     ? AsignacionEquipo::EN_CALIDAD
@@ -1280,30 +1489,44 @@ class MiTrabajo extends Component
                 }
 
                 if ($this->camino === 'PIEZA_PENDIENTE') {
-                    if ($this->fuentePieza === 'stock') {
-                        $catalogoId = $this->catalogoPiezaId;
-                        $categoriaSolicitada = null;
-                        $detalleSolicitado = null;
-                        $descLibre = null;
-                    } else {
-                        $catalogoId = null;
-                        $categoriaSolicitada = trim($this->categoriaPiezaLibre) ?: null;
-                        $detalleSolicitado = trim($this->descripcionPiezaLibre) ?: null;
-                        $partes = array_values(array_filter([
-                            $categoriaSolicitada,
-                            $detalleSolicitado,
-                        ], fn ($valor) => $valor !== null && $valor !== ''));
-                        $descLibre = implode(' — ', $partes);
-                    }
+                    foreach ($itemsPiezas as $itemPieza) {
+                        $isCatalogo = ($itemPieza['modo'] ?? '') === 'catalogo' && ! empty($itemPieza['catalogo_pieza_id']);
+                        $catalogoId = $isCatalogo ? (int) $itemPieza['catalogo_pieza_id'] : null;
+                        $categoriaSolicitada = $isCatalogo ? null : (trim((string) ($itemPieza['categoria'] ?? '')) ?: null);
+                        $detalleSolicitado = $isCatalogo ? null : (trim((string) ($itemPieza['detalle_libre'] ?? '')) ?: null);
+                        $descLibre = $isCatalogo
+                            ? null
+                            : SolicitudPieza::formatearDescripcionSolicitada($categoriaSolicitada, $detalleSolicitado);
+                        $cantidadItem = max(1, (int) ($itemPieza['cantidad'] ?? 1));
+                        $cableItem = (bool) ($itemPieza['requiere_cable_bateria'] ?? false);
 
-                    $solicitudActiva = SolicitudPieza::query()
-                        ->where('equipo_id', $ae->equipo_id)
-                        ->activas()
-                        ->lockForUpdate()
-                        ->orderByDesc('id')
-                        ->first();
+                        // Evitar duplicar exactamente la misma pieza ya activa en el mismo equipo
+                        $solicitudExistente = null;
+                        if ($catalogoId) {
+                            $solicitudExistente = SolicitudPieza::query()
+                                ->where('equipo_id', $ae->equipo_id)
+                                ->where('catalogo_pieza_id', $catalogoId)
+                                ->activas()
+                                ->lockForUpdate()
+                                ->first();
+                        }
 
-                    if (! $solicitudActiva) {
+                        if ($solicitudExistente) {
+                            if (in_array($solicitudExistente->estatus, [
+                                SolicitudPieza::PENDIENTE,
+                                SolicitudPieza::PENDIENTE_COMPRA,
+                                SolicitudPieza::REQUIERE_REASIGNACION,
+                            ], true)) {
+                                $solicitudExistente->update([
+                                    'asignacion_equipo_id' => $ae->id,
+                                    'solicitado_por_id' => Auth::id(),
+                                    'cantidad' => min(99, (int) $solicitudExistente->cantidad + $cantidadItem),
+                                    'requiere_cable_bateria' => $solicitudExistente->requiere_cable_bateria || $cableItem,
+                                ]);
+                            }
+                            continue;
+                        }
+
                         SolicitudPieza::create([
                             'asignacion_equipo_id' => $ae->id,
                             'equipo_id' => $ae->equipo_id,
@@ -1312,25 +1535,9 @@ class MiTrabajo extends Component
                             'descripcion_libre' => $descLibre,
                             'categoria_solicitada' => $categoriaSolicitada,
                             'detalle_solicitado' => $detalleSolicitado,
-                            'cantidad' => max(1, $this->cantidadPieza),
-                            'requiere_cable_bateria' => $this->requiereCableBateria,
+                            'cantidad' => $cantidadItem,
+                            'requiere_cable_bateria' => $cableItem,
                             'estatus' => SolicitudPieza::PENDIENTE,
-                        ]);
-                    } elseif (in_array($solicitudActiva->estatus, [
-                        SolicitudPieza::PENDIENTE,
-                        SolicitudPieza::PENDIENTE_COMPRA,
-                        SolicitudPieza::COMPRADA,
-                        SolicitudPieza::REQUIERE_REASIGNACION,
-                    ], true)) {
-                        $solicitudActiva->update([
-                            'asignacion_equipo_id' => $ae->id,
-                            'solicitado_por_id' => Auth::id(),
-                            'catalogo_pieza_id' => $catalogoId,
-                            'descripcion_libre' => $descLibre,
-                            'categoria_solicitada' => $categoriaSolicitada,
-                            'detalle_solicitado' => $detalleSolicitado,
-                            'cantidad' => max(1, $this->cantidadPieza),
-                            'requiere_cable_bateria' => $this->requiereCableBateria,
                         ]);
                     }
                 }
@@ -1382,7 +1589,7 @@ class MiTrabajo extends Component
                 $esRetrabajoSinPuntos = str_contains($notasUpper, 'RETRABAJO') || str_contains($notasUpper, 'SIN PUNTOS');
 
                 if (! $esRetrabajoSinPuntos) {
-                    $aprobarInmediato = in_array($this->camino, ['DESPIECE', 'GARANTIA_EXTERNA'], true);
+                    $aprobarInmediato = in_array($this->camino, ['DESPIECE', 'GARANTIA_EXTERNA', 'PIEZA_PENDIENTE'], true);
 
                     PuntoTecnico::registrar(
                         tecnicoId: Auth::id(),

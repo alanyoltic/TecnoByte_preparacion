@@ -11,7 +11,17 @@
                 chip="Preparación · Supervisión de Taller"
                 description="Vista de solo lectura para consultar los equipos del lote, sus series registradas y su estado operativo en taller."
             />
-            <div>
+            <div class="flex items-center gap-2.5">
+                @if($puedeAjustarLote)
+                    <button
+                        type="button"
+                        wire:click="$dispatch('abrir-modal-ajustar-lote', { loteId: {{ $lote->id }} })"
+                        class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl bg-[#FF9521] hover:bg-[#e88416] text-slate-950 shadow-lg shadow-[#FF9521]/20 transition"
+                    >
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                        Ajustar Lote
+                    </button>
+                @endif
                 <a href="{{ route('preparacion.lotes') }}"
                    class="inline-flex items-center px-4 py-2 text-xs font-semibold rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-sm">
                     <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
@@ -78,9 +88,12 @@
                     $totalPendientes = collect($modelos)->sum('pendientes');
                 @endphp
                 <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800/80 space-y-1">
-                    <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Equipos Totales</span>
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Equipos / Valor del Lote</span>
                     <p class="text-sm font-black text-[#FF9521]">
                         {{ $totalLaptops }} unidades
+                    </p>
+                    <p class="text-xs font-bold font-mono text-slate-600 dark:text-slate-300">
+                        ${{ number_format($valorTotalLote, 2) }} {{ $moneda }}
                     </p>
                 </div>
             </div>
@@ -118,6 +131,26 @@
                 </div>
             </div>
 
+            @if(!empty($notasAjuste))
+                <div class="p-4 rounded-2xl bg-[#FF9521]/10 border border-[#FF9521]/30 space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-xs font-bold uppercase tracking-wider text-[#FF9521]">
+                            Historial de ajustes del lote
+                        </span>
+                        <span class="text-[11px] text-amber-200/80">
+                            La Orden de Compra original no fue modificada; la nota se guarda como respaldo.
+                        </span>
+                    </div>
+                    <ul class="space-y-1.5 text-xs text-slate-700 dark:text-amber-100">
+                        @foreach($notasAjuste as $nota)
+                            <li class="font-mono leading-relaxed bg-white/50 dark:bg-slate-950/50 rounded-lg px-3 py-2 border border-[#FF9521]/20">
+                                {{ $nota }}
+                            </li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
+
         </div>
 
         {{-- TABLA EXCLUSIVA DE LAPTOPS Y MODELOS (SOLO LECTURA) --}}
@@ -140,6 +173,7 @@
                                 <div class="flex flex-wrap gap-3 text-xs text-slate-500 dark:text-slate-400 mt-1">
                                     <span>Cantidad: <strong class="text-slate-800 dark:text-slate-200">{{ $m['cantidad'] }}</strong></span>
                                     <span>· Costo Unitario: <strong class="text-slate-800 dark:text-slate-200 font-mono">${{ number_format($m['valor_unitario'], 2) }}</strong></span>
+                                    <span>· Valor Modelo: <strong class="text-[#FF9521] font-mono">${{ number_format($m['cantidad'] * $m['valor_unitario'], 2) }} {{ $moneda }}</strong></span>
                                     <span>· Con Serie: <strong class="text-emerald-500">{{ $m['con_serie'] }}</strong></span>
                                     @if($m['pendientes'] > 0)
                                         <span>· Serie Pendiente: <strong class="text-amber-500">{{ $m['pendientes'] }}</strong></span>
@@ -251,6 +285,10 @@
                 <h4 class="text-base font-bold text-slate-300">Este lote no contiene equipos ni laptops</h4>
                 <p class="text-xs text-slate-500 mt-1">Esta vista está especializada exclusivamente en la supervisión de equipos.</p>
             </div>
+        @endif
+
+        @if($puedeAjustarLote)
+            <livewire:preparacion.lotes.modal-ajustar-lote />
         @endif
 
     </div>

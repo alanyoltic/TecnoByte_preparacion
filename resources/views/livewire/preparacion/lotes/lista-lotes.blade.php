@@ -245,6 +245,11 @@
                                         Pendiente de Entrega
                                     </span>
                                 @endif
+                                @if(\App\Services\LoteAjusteService::tieneAjustes($lote->compraInventario?->notas))
+                                    <span class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-[#FF9521]/15 text-[#FF9521] border border-[#FF9521]/30" title="Este lote tuvo ajuste de cantidades; la Orden de Compra original conserva su monto y nota de auditoría.">
+                                        Ajustado
+                                    </span>
+                                @endif
                             </span>
                             <div class="text-xs sm:text-sm text-slate-400">
                                 ID: {{ $lote->id }}
@@ -280,6 +285,18 @@
                                         Se recibe desde Órdenes de Compra
                                     </span>
                                 @else
+                                    @if($puedeAjustarLote && ($lote->modelos_recibidos_count ?? 0) > 0)
+                                        <button
+                                            type="button"
+                                            title="Ajustar cantidades del lote"
+                                            wire:click="$dispatch('abrir-modal-ajustar-lote', { loteId: {{ $lote->id }} })"
+                                            class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl
+                                                   bg-[#FF9521] hover:bg-[#e88416] text-slate-950 shadow transition-all"
+                                        >
+                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+                                            <span>Ajustar Lote</span>
+                                        </button>
+                                    @endif
                                     <a
                                       href="{{ route('preparacion.lotes.ver', $lote->id) }}"
                                       title="Ver lote"
@@ -385,6 +402,10 @@
                 </div>
             </div>
         </div>
+    @endif
+
+    @if($puedeAjustarLote)
+        <livewire:preparacion.lotes.modal-ajustar-lote />
     @endif
 
 </div>

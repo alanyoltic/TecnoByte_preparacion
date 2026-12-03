@@ -275,6 +275,10 @@ Route::middleware(['auth', 'role_depto'])->group(function () {
             ->middleware('permiso:prep.inventario.gestion')
             ->name('inventario.gestion');
 
+        Route::get('/papelera', \App\Livewire\Preparacion\Inventario\PapeleraEquipos::class)
+            ->middleware('permiso:prep.equipos.eliminar|prep.inventario.gestion')
+            ->name('inventario.papelera');
+
         Route::get('/transferencias', fn () => redirect()->route('transferencias.index'))
             ->name('inventario.transferencias');
 

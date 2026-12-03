@@ -45,36 +45,6 @@
             {{-- Acciones --}}
             <div class="flex flex-wrap items-center gap-2 sm:gap-3 justify-end">
 
-                {{-- Cambiar estatus --}}
-                <div class="flex items-center gap-1.5">
-                    <select
-                        wire:model="nuevoEstatusSeleccionado"
-                        {{ count($selected) === 0 ? 'disabled' : '' }}
-                        class="rounded-xl text-xs px-2 py-1.5 border transition
-                            {{ count($selected) > 0
-                                ? 'bg-slate-800 border-slate-600 text-white'
-                                : 'bg-slate-100 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-400 cursor-not-allowed opacity-50' }}"
-                    >
-                        <option value="">Cambiar estatus&#x2026;</option>
-                        @foreach($estatusAreaOpciones as $estatus)
-                            <option value="{{ $estatus['value'] }}">
-                                {{ $estatus['label'] }}
-                            </option>
-                        @endforeach
-                    </select>
-                    <button
-                        type="button"
-                        wire:click="abrirModalCambiarEstatus"
-                        {{ (count($selected) === 0 || $nuevoEstatusSeleccionado === '') ? 'disabled' : '' }}
-                        class="inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition
-                            {{ count($selected) > 0 && $nuevoEstatusSeleccionado !== ''
-                                ? 'bg-amber-500 hover:bg-amber-400 text-white shadow-md shadow-amber-500/30'
-                                : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed opacity-50' }}"
-                    >
-                        Aplicar
-                    </button>
-                </div>
-
                 {{-- Exportar Excel --}}
                 <button
                     type="button"
@@ -866,65 +836,6 @@
     </div>
 
 
-
-{{-- MODAL CAMBIAR ESTATUS --}}
-<div wire:key="container-modal-cambiar-estatus">
-    @if($modalCambiarEstatus)
-        <div class="fixed inset-0 z-[100] flex items-center justify-center p-4">
-            <div class="fixed inset-0 bg-black/70 backdrop-blur-sm"></div>
-            <div class="relative w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-6 shadow-2xl">
-                <div class="flex items-center gap-3 mb-4">
-                    <div class="w-10 h-10 rounded-full bg-amber-500/20 flex items-center justify-center text-amber-400">
-                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
-                        </svg>
-                    </div>
-                    <h3 class="text-lg font-semibold text-white">Cambiar estatus masivo</h3>
-                </div>
-
-                @php
-                    $statusLabels = [
-                        'EN_ESPERA'           => 'En espera',
-                        'EN_PROCESO'          => 'En proceso',
-                        'EN_CALIDAD'          => 'En calidad',
-                        'FINALIZADO'          => 'Finalizado',
-                        'PENDIENTE_PIEZA'     => 'Pendiente pieza',
-                        'PENDIENTE_GARANTIA'  => 'Pendiente garant&#xED;a',
-                        'PENDIENTE_DESARME'   => 'Pendiente desarme',
-                        'TRANSFERIDO'         => 'Transferido',
-                    ];
-                @endphp
-
-                <p class="text-sm text-slate-300">
-                    &#xBF;Confirmas cambiar el estatus de
-                    <strong class="text-white">{{ count($selected) }} equipo(s)</strong>
-                    a
-                    <strong class="text-amber-400">{{ $statusLabels[$nuevoEstatusSeleccionado] ?? $nuevoEstatusSeleccionado }}</strong>?
-                </p>
-                <p class="mt-2 text-xs text-slate-400">
-                    Esta acci&#xF3;n es reversible; puedes cambiar el estatus nuevamente en cualquier momento.
-                </p>
-
-                <div class="mt-6 flex justify-end gap-3">
-                    <button
-                        type="button"
-                        class="px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-medium transition-colors"
-                        wire:click="cerrarModalCambiarEstatus"
-                    >
-                        Cancelar
-                    </button>
-                    <button
-                        type="button"
-                        class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-white font-semibold shadow-lg shadow-amber-900/20 transition-all"
-                        wire:click="confirmarCambiarEstatus"
-                    >
-                        Confirmar cambio
-                    </button>
-                </div>
-            </div>
-        </div>
-    @endif
-</div>
 
 {{-- MODAL ELIMINAR SELECCION --}}
 <div wire:key="container-modal-eliminar">

@@ -16,6 +16,7 @@ class BotonBaja extends Component
     
     public int $equiposSinEmpezar = 0;
     public int $equiposAMedias = 0;
+    public int $piezasAsignadasPendientes = 0;
     
     public $tecnicoReasignarId = null;
 
@@ -47,7 +48,11 @@ class BotonBaja extends Component
             }
         }
 
-        if ($this->equiposAMedias > 0) {
+        $this->piezasAsignadasPendientes = \App\Models\SolicitudPieza::where('reasignado_a_id', $this->usuario->id)
+            ->where('estatus', \App\Models\SolicitudPieza::SURTIDA_INVENTARIO)
+            ->count();
+
+        if ($this->equiposAMedias > 0 || $this->piezasAsignadasPendientes > 0) {
             $this->modalAbierto = true;
         } else {
             // Si solo tiene equipos sin empezar (o no tiene nada), damos de baja directo
@@ -127,9 +132,9 @@ class BotonBaja extends Component
                             'notas' => 'Viene de reasignación del técnico: ' . $this->usuario->nombre,
                         ]);
 
-                        // Transferir solicitudes de piezas pendientes a este nuevo AsignacionEquipo
+                        // Transferir solicitudes de piezas activas a este nuevo AsignacionEquipo
                         \App\Models\SolicitudPieza::where('asignacion_equipo_id', $viejoAe->id)
-                            ->whereIn('estatus', ['PENDIENTE', 'SURTIDA_INVENTARIO'])
+                            ->whereIn('estatus', \App\Models\SolicitudPieza::ESTATUS_ACTIVOS)
                             ->update(['asignacion_equipo_id' => $nuevoAe->id]);
                     }
                 }
@@ -139,6 +144,31 @@ class BotonBaja extends Component
                     'estatus' => Asignacion::CANCELADO,
                     'notas_entrega' => trim($asignacion->notas_entrega . "\nCANCELADA por baja del técnico."),
                 ]);
+            }
+
+            // Reasignar piezas ya surtidas (SURTIDA_INVENTARIO) asignadas a este usuario para instalación
+            if ($nuevoTecnicoId) {
+                $piezasSurtidas = \App\Models\SolicitudPieza::where('reasignado_a_id', $this->usuario->id)
+                    ->where('estatus', \App\Models\SolicitudPieza::SURTIDA_INVENTARIO)
+                    ->with('intentoActual')
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($piezasSurtidas as $sol) {
+                    $sol->update([
+                        'reasignado_a_id' => $nuevoTecnicoId,
+                        'reasignada_en' => now(),
+                        'iniciada_instalacion_en' => null,
+                    ]);
+
+                    if ($sol->intentoActual && ! $sol->intentoActual->confirmada_en) {
+                        $sol->intentoActual->update([
+                            'asignado_a_id' => $nuevoTecnicoId,
+                            'asignado_en' => now(),
+                            'iniciada_instalacion_en' => null,
+                        ]);
+                    }
+                }
             }
 
             // Desactivar usuario

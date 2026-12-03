@@ -12,7 +12,7 @@
         <div class="flex flex-col sm:flex-row justify-end items-end sm:items-center gap-4 bg-white/40 dark:bg-slate-950/40 p-3 rounded-2xl border border-slate-200/60 dark:border-white/5 backdrop-blur-md">
             <div class="flex items-center gap-3 w-full sm:w-auto">
                 <label for="filtroSucursal" class="text-[0.65rem] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider shrink-0">Sucursal</label>
-                <select id="filtroSucursal" wire:model.live="filtroSucursal" class="w-full sm:w-auto text-sm font-medium bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-white/10 rounded-xl px-4 py-2 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-slate-700 dark:text-slate-200 shadow-sm transition-all cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
+                <select id="filtroSucursal" wire:model.live="filtroSucursal" class="w-full sm:w-auto text-sm font-medium bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-white/10 rounded-xl px-4 py-2 focus:ring-2 focus:ring-[#FF9521] focus:border-[#FF9521] text-slate-700 dark:text-slate-200 shadow-sm transition-all cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
                     <option value="todas">Todas las sucursales</option>
                     @foreach($sucursalesSelect as $s)
                         <option value="{{ $s->id }}">{{ $s->nombre }}</option>
@@ -21,8 +21,17 @@
             </div>
             <div class="hidden sm:block w-px h-6 bg-slate-200 dark:bg-slate-800"></div>
             <div class="flex items-center gap-3 w-full sm:w-auto">
+                <label for="filtroAnio" class="text-[0.65rem] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider shrink-0">Año</label>
+                <select id="filtroAnio" wire:model.live="filtroAnio" class="w-full sm:w-auto text-sm font-medium bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-white/10 rounded-xl px-4 py-2 focus:ring-2 focus:ring-[#FF9521] focus:border-[#FF9521] text-slate-700 dark:text-slate-200 shadow-sm transition-all cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
+                    @foreach($aniosDisponibles as $anioOp)
+                        <option value="{{ $anioOp }}">{{ $anioOp }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="hidden sm:block w-px h-6 bg-slate-200 dark:bg-slate-800"></div>
+            <div class="flex items-center gap-3 w-full sm:w-auto">
                 <label for="filtroMes" class="text-[0.65rem] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider shrink-0">Mes</label>
-                <select id="filtroMes" wire:model.live="filtroMes" class="w-full sm:w-auto text-sm font-medium bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-white/10 rounded-xl px-4 py-2 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-slate-700 dark:text-slate-200 shadow-sm transition-all cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
+                <select id="filtroMes" wire:model.live="filtroMes" class="w-full sm:w-auto text-sm font-medium bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-white/10 rounded-xl px-4 py-2 focus:ring-2 focus:ring-[#FF9521] focus:border-[#FF9521] text-slate-700 dark:text-slate-200 shadow-sm transition-all cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
                     @php
                         $mesesNombres = [
                             1 => 'Enero', 2 => 'Febrero', 3 => 'Marzo', 4 => 'Abril',
@@ -30,10 +39,12 @@
                             9 => 'Septiembre', 10 => 'Octubre', 11 => 'Noviembre', 12 => 'Diciembre'
                         ];
                         $mesActual = \Carbon\Carbon::now()->month;
+                        $anioActual = \Carbon\Carbon::now()->year;
+                        $mostrarTodosMeses = ((int) $filtroAnio) < $anioActual;
                     @endphp
                     @foreach($mesesNombres as $num => $nombre)
-                        @if($num <= $mesActual)
-                            <option value="{{ $num }}">{{ $nombre }} {{ $num === $mesActual ? '(Actual)' : '' }}</option>
+                        @if($mostrarTodosMeses || $num <= $mesActual)
+                            <option value="{{ $num }}">{{ $nombre }} {{ (!$mostrarTodosMeses && $num === $mesActual) ? '(Actual)' : '' }}</option>
                         @endif
                     @endforeach
                 </select>
@@ -56,7 +67,7 @@
                 </div>
                 <div>
                     <h3 class="text-xl sm:text-2xl font-black text-slate-800 dark:text-white truncate">${{ number_format($ventaTotal, 2) }}</h3>
-                    <p class="text-[0.65rem] text-emerald-500 font-bold mt-1 truncate">↑ Acumulado Mensual</p>
+                    <p class="text-[0.65rem] text-emerald-500 font-bold mt-1 truncate">{{ number_format($cantidadVentas) }} venta(s) en periodo</p>
                 </div>
             </div>
 
@@ -102,7 +113,7 @@
                 </div>
             </div>
 
-            {{-- KPI 5: Garantias --}}
+            {{-- KPI 5: Garantias Extendidas Vendidas --}}
             <div class="rounded-2xl bg-white/80 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/10 backdrop-blur-xl dark:backdrop-blur-2xl p-4 shadow-md shadow-slate-900/10 dark:shadow-lg dark:shadow-slate-900/30 flex flex-col justify-between">
                 <div class="flex items-center gap-2 mb-2">
                     <div class="p-1.5 bg-orange-500/10 text-orange-500 rounded-lg shrink-0">
@@ -112,7 +123,7 @@
                 </div>
                 <div>
                     <h3 class="text-xl sm:text-2xl font-black text-slate-800 dark:text-white truncate">{{ number_format($garantiasUnidades) }}</h3>
-                    <p class="text-[0.65rem] text-orange-500 font-bold mt-1 truncate">Unidades</p>
+                    <p class="text-[0.65rem] text-orange-500 font-bold mt-1 truncate">Planes Vendidos</p>
                 </div>
             </div>
 
@@ -190,7 +201,8 @@
         </div>
 
         {{-- ROW 3: DESGLOSE, SEGMENTOS Y FISCAL --}}
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6" wire:key="ceo-row3-{{ $filtroSucursal }}-{{ $filtroAnio }}-{{ $filtroMes }}">
+            @php $totalDesglose = array_sum($desgloseTipos); @endphp
             
             {{-- Líneas de Negocio (DONUT CHART) - Toma 5 columnas --}}
             <div class="lg:col-span-5 rounded-2xl bg-white/80 dark:bg-slate-950/60 border border-slate-200/80 dark:border-white/10 backdrop-blur-xl dark:backdrop-blur-2xl p-5 sm:p-6 shadow-md shadow-slate-900/10 dark:shadow-lg dark:shadow-slate-900/30 flex flex-col min-h-[22rem] xl:min-h-[24rem]">
@@ -207,23 +219,20 @@
                                 $i = 0;
                             @endphp
                             
-                            {{-- Círculo base gris por si no llena el 100% (aunque siempre debería) --}}
                             <circle cx="18" cy="18" r="15.915" fill="none" class="stroke-slate-100 dark:stroke-slate-800" stroke-width="4"></circle>
                             
                             @foreach($desgloseTipos as $nombre => $valor)
                                 @php 
-                                    $pct = $ventaTotal > 0 ? ($valor / $ventaTotal) * 100 : 0;
+                                    $pct = $totalDesglose > 0 ? ($valor / $totalDesglose) * 100 : 0;
                                     $colorText = $bgColors[$i % count($bgColors)];
                                 @endphp
                                 @if($pct > 0)
                                     <circle cx="18" cy="18" r="15.915" fill="none" 
-                                            class="stroke-current {{ $colorText }} transition-all duration-1000 ease-out cursor-pointer" 
+                                            class="stroke-current {{ $colorText }} transition-all duration-500 ease-out cursor-pointer" 
                                             :stroke-width="hovered === '{{ $nombre }}' ? 6 : 4"
                                             :class="(hovered && hovered !== '{{ $nombre }}') ? 'opacity-25' : 'opacity-100'"
-                                            x-data="{ dash: '0 100' }"
-                                            x-init="setTimeout(() => dash = '{{ $pct }} {{ 100 - $pct }}', 300)"
-                                            :stroke-dasharray="dash"
-                                            stroke-dashoffset="{{ 100 - $cumulativeOffset }}"
+                                            stroke-dasharray="{{ number_format($pct, 2, '.', '') }} {{ number_format(max(0, 100 - $pct), 2, '.', '') }}"
+                                            stroke-dashoffset="{{ number_format(100 - $cumulativeOffset, 2, '.', '') }}"
                                             @mouseenter="hovered = '{{ $nombre }}'; hoverPct = '{{ number_format($pct, 0) }}%'"
                                             @mouseleave="hovered = null"
                                     ></circle>
@@ -252,7 +261,7 @@
                         @php $i = 0; @endphp
                         @foreach($desgloseTipos as $nombre => $valor)
                             @php 
-                                $pct = $ventaTotal > 0 ? ($valor / $ventaTotal) * 100 : 0;
+                                $pct = $totalDesglose > 0 ? ($valor / $totalDesglose) * 100 : 0;
                                 $colorSolid = $bgSolid[$i % count($bgSolid)];
                             @endphp
                             <div class="flex items-center justify-between text-xs sm:text-sm transition-all duration-300 rounded-lg -mx-2 px-2 py-1.5 cursor-pointer"
@@ -294,10 +303,8 @@
                                 <span class="text-slate-800 dark:text-white">${{ number_format($val, 0) }}</span>
                             </div>
                             <div class="w-full h-3.5 bg-slate-200/50 dark:bg-slate-800/80 rounded-full overflow-hidden">
-                                <div class="h-3.5 rounded-full {{ $gamaColors[$seg] }} transition-all duration-1000 ease-out" 
-                                     x-data="{ width: '0%' }" 
-                                     x-init="setTimeout(() => width = '{{ $w }}%', 400)" 
-                                     :style="`width: ${width}`"></div>
+                                <div class="h-3.5 rounded-full {{ $gamaColors[$seg] }} transition-all duration-500 ease-out"
+                                     style="width: {{ number_format($w, 2, '.', '') }}%"></div>
                             </div>
                         </div>
                     @endforeach
@@ -311,16 +318,15 @@
                 @php 
                     $totalTickets = $facturasUnidades + $remisionesUnidades;
                     $pctF = $totalTickets > 0 ? ($facturasUnidades / $totalTickets) * 100 : 0; 
+                    $gaugeOffset = 125.6 - (125.6 * ($pctF / 100));
                 @endphp
                 
                 <div class="relative w-40 h-20 sm:w-48 sm:h-24 xl:w-52 xl:h-26 overflow-hidden my-auto shrink-0">
                     <svg viewBox="0 0 100 50" class="w-full h-full transform origin-bottom">
                         <path d="M 10 50 A 40 40 0 0 1 90 50" fill="none" class="stroke-slate-200 dark:stroke-slate-800" stroke-width="14" stroke-linecap="round"></path>
-                        <path d="M 10 50 A 40 40 0 0 1 90 50" fill="none" class="stroke-cyan-500 transition-all duration-1000 ease-out" 
+                        <path d="M 10 50 A 40 40 0 0 1 90 50" fill="none" class="stroke-cyan-500 transition-all duration-500 ease-out" 
                               stroke-width="14" stroke-linecap="round" stroke-dasharray="125.6" 
-                              x-data="{ offset: 125.6 }"
-                              x-init="setTimeout(() => offset = {{ 125.6 - (125.6 * ($pctF / 100)) }}, 500)"
-                              :stroke-dashoffset="offset"></path>
+                              stroke-dashoffset="{{ number_format($gaugeOffset, 2, '.', '') }}"></path>
                     </svg>
                     <div class="absolute bottom-0 w-full text-center translate-y-2">
                         <span class="text-3xl sm:text-4xl font-black text-slate-800 dark:text-white">{{ number_format($pctF, 0) }}%</span>

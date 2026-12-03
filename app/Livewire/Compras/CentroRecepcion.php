@@ -13,6 +13,7 @@ use App\Models\InventarioPieza;
 use App\Models\InventarioProducto;
 use App\Models\InventarioConsumible;
 use App\Models\Cargador;
+use App\Models\SolicitudPieza;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Layout;
@@ -49,7 +50,13 @@ class CentroRecepcion extends Component
         
         $esCEO = optional(Auth::user()->role)->slug === 'ceo';
         abort_if($esCEO, 403, 'La Dirección General no realiza recepciones operativas.');
-        abort_unless(Auth::id() === $this->compra->registrado_por_id, 403, 'Solo el solicitante de la orden puede recibir esta mercancía.');
+
+        $permisoArea = $this->compra->area === 'VENTAS' ? 'ventas.compras.ver' : 'prep.compras.ver';
+        $autorizado = Auth::id() === (int) $this->compra->registrado_por_id
+            || Auth::user()->tienePermiso($permisoArea)
+            || ($this->compra->area === 'PREPARACION' && Auth::user()->tienePermiso('prep.inventario.gestion'));
+
+        abort_unless($autorizado, 403, 'No tienes permiso para recibir esta mercancía.');
 
         if ($this->compra->estatus !== 'APROBADA') {
             return redirect()->route($this->compra->area === 'VENTAS' ? 'ventas.compras' : 'preparacion.compras');
@@ -168,20 +175,33 @@ class CentroRecepcion extends Component
         }
 
         DB::transaction(function () {
+            $compra = CompraInventario::with([
+                'items.catalogoEquipo',
+                'items.catalogoPieza',
+                'items.almacen',
+                'proveedor',
+            ])->lockForUpdate()->findOrFail($this->compraId);
+
+            if ($compra->estatus !== 'APROBADA') {
+                throw new \RuntimeException('Esta orden ya fue recibida o cambió de estatus.');
+            }
+
+            $this->compra = $compra;
+
             // Verificar si hay equipos para crear el Lote
-            $tieneEquipos = $this->compra->items->whereNotNull('catalogo_equipo_id')->isNotEmpty();
+            $tieneEquipos = $compra->items->whereNotNull('catalogo_equipo_id')->isNotEmpty();
             $lote = null;
             if ($tieneEquipos) {
                 $lote = Lote::create([
-                    'nombre_lote' => $this->compra->nombre_lote_propuesto ?: 'Lote Autogenerado OC-'.$this->compra->id,
-                    'proveedor_id' => $this->compra->proveedor_id,
+                    'nombre_lote' => $compra->nombre_lote_propuesto ?: 'Lote Autogenerado OC-'.$compra->id,
+                    'proveedor_id' => $compra->proveedor_id,
                     'fecha_llegada' => now(),
-                    'estatus' => $this->compra->area === 'VENTAS' ? 'VENTAS_DIRECTO' : 'CEDIS',
-                    'compra_inventario_id' => $this->compra->id,
+                    'estatus' => $compra->area === 'VENTAS' ? 'VENTAS_DIRECTO' : 'CEDIS',
+                    'compra_inventario_id' => $compra->id,
                 ]);
             }
 
-            foreach ($this->compra->items as $item) {
+            foreach ($compra->items as $item) {
                 // 1. EQUIPOS
                 if ($item->catalogo_equipo_id && $lote) {
                     $marca = optional($item->catalogoEquipo)->marca ?: 'GENÉRICA';
@@ -210,13 +230,13 @@ class CentroRecepcion extends Component
                             'lote_modelo_id' => $loteModelo->id,
                             'catalogo_equipo_id' => $item->catalogo_equipo_id,
                             'clasificacion_puntos_id' => $clasificacionPuntosId,
-                            'proveedor_id' => $this->compra->proveedor_id,
+                            'proveedor_id' => $compra->proveedor_id,
                             'marca' => $marca,
                             'modelo' => $modelo,
                             'tipo_equipo' => $tipoEquipo,
                             'sucursal_id' => $sucursalId,
-                            'estatus_ciclo' => $this->compra->area === 'VENTAS' ? Equipo::CICLO_VENTAS : Equipo::CICLO_PREPARACION,
-                            'estatus_area' => $this->compra->area === 'VENTAS' ? Equipo::AREA_DISPONIBLE_VENTA : Equipo::AREA_SIN_ASIGNAR,
+                            'estatus_ciclo' => $compra->area === 'VENTAS' ? Equipo::CICLO_VENTAS : Equipo::CICLO_PREPARACION,
+                            'estatus_area' => $compra->area === 'VENTAS' ? Equipo::AREA_DISPONIBLE_VENTA : Equipo::AREA_SIN_ASIGNAR,
                             'almacen_id' => $item->almacen_id,
                             'registrado_por_user_id' => Auth::id(),
                         ]);
@@ -226,7 +246,7 @@ class CentroRecepcion extends Component
                                 $equipo,
                                 $almacenDestino,
                                 'ALTA_LOTE',
-                                'Ingreso inicial por recepción de orden ' . ($this->compra->folio ?: 'OC-'.$this->compra->id)
+                                'Ingreso inicial por recepción de orden ' . ($compra->folio ?: 'OC-'.$compra->id)
                             );
                         }
                     }
@@ -234,13 +254,14 @@ class CentroRecepcion extends Component
                 
                 // 2. PIEZAS (Componentes)
                 if ($item->catalogo_pieza_id) {
+                    $entradasCreadas = [];
                     foreach ($this->clasificacionesComponentes[$item->id] as $clasif) {
                         if ((int)$clasif['cantidad'] > 0) {
                             $specs = [];
                             if (trim($clasif['especificacion']) !== '') {
-                                $specs = ['detalle_clasificacion' => $clasif['especificacion']];
+                                $specs = ['detalle_clasificacion' => trim($clasif['especificacion'])];
                             }
-                            InventarioPieza::create([
+                            $entradasCreadas[] = InventarioPieza::create([
                                 'catalogo_pieza_id' => $item->catalogo_pieza_id,
                                 'origen' => InventarioPieza::COMPRA,
                                 'compra_item_id' => $item->id,
@@ -251,10 +272,12 @@ class CentroRecepcion extends Component
                                 'fecha_ingreso' => now(),
                                 'cantidad_inicial' => $clasif['cantidad'],
                                 'cantidad_disponible' => $clasif['cantidad'],
-                                'especificaciones_tecnicas' => json_encode($specs),
+                                'especificaciones_tecnicas' => $specs ?: null,
                             ]);
                         }
                     }
+
+                    $this->autoApartarSolicitudesDesdeRecepcion($item, $entradasCreadas, $compra);
                 }
 
                 // 3. PRODUCTOS
@@ -279,12 +302,12 @@ class CentroRecepcion extends Component
 
                 // 5. CARGADORES
                 if ($item->esCargador()) {
-                    $prov = $this->compra->proveedor;
+                    $prov = $compra->proveedor;
                     $abr = $prov ? strtoupper(trim($prov->abreviacion ?? 'TB')) : 'TB';
                     $datos = $item->datosCargador();
 
                     for ($i = 0; $i < $item->cantidad; $i++) {
-                        $serieInterna = Cargador::generarSerieInterna($abr, $this->compra->fecha_compra);
+                        $serieInterna = Cargador::generarSerieInterna($abr, $compra->fecha_compra);
                         $serieFab = !empty($this->seriesFabricanteCargadores[$item->id][$i])
                             ? strtoupper(trim($this->seriesFabricanteCargadores[$item->id][$i]))
                             : null;
@@ -297,22 +320,22 @@ class CentroRecepcion extends Component
                             'amperaje'             => $datos['amperaje'] ?? null,
                             'punta'                => $datos['punta'] ?? null,
                             'costo'                => $item->precio_unitario,
-                            'compra_inventario_id' => $this->compra->id,
+                            'compra_inventario_id' => $compra->id,
                             'lote_id'              => $lote?->id,
                             'estatus'              => 'DISPONIBLE',
-                            'area'                 => $this->compra->area,
+                            'area'                 => $compra->area,
                         ]);
 
                         \App\Services\CargadorTraceService::log(
                             $cargador,
                             'CREADO',
-                            'Alta inicial por recepción de orden ' . ($this->compra->folio ?: 'OC-'.$this->compra->id)
+                            'Alta inicial por recepción de orden ' . ($compra->folio ?: 'OC-'.$compra->id)
                         );
                     }
                 }
             }
 
-            $this->compra->update([
+            $compra->update([
                 'estatus' => 'RECIBIDA',
                 'lote_id' => $lote?->id,
             ]);
@@ -320,6 +343,66 @@ class CentroRecepcion extends Component
 
         $this->dispatch('toast', type: 'success', message: '¡Recepción completada e ingresada al inventario correctamente!');
         return redirect()->route($this->compra->area === 'VENTAS' ? 'ventas.compras' : 'preparacion.compras');
+    }
+
+    /**
+     * Si la partida recibida estaba ligada a solicitudes de piezas en PENDIENTE_COMPRA,
+     * las marca automáticamente como COMPRADA y aparta sus unidades exactas recién ingresadas.
+     */
+    private function autoApartarSolicitudesDesdeRecepcion($compraItem, array $entradasCreadas, CompraInventario $compra): void
+    {
+        if (empty($entradasCreadas)) {
+            return;
+        }
+
+        $solicitudesLigadas = SolicitudPieza::query()
+            ->where('compra_inventario_item_id', $compraItem->id)
+            ->where('estatus', SolicitudPieza::PENDIENTE_COMPRA)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        if ($solicitudesLigadas->isEmpty()) {
+            return;
+        }
+
+        $folioOC = $compra->folio ?: ('OC-'.$compra->id);
+
+        foreach ($solicitudesLigadas as $sol) {
+            $necesaria = max(1, (int) $sol->cantidad);
+            $entradaAsignada = null;
+
+            foreach ($entradasCreadas as $entrada) {
+                $entrada->refresh();
+                if ((int) $entrada->cantidad_disponible >= $necesaria) {
+                    $entradaAsignada = $entrada;
+                    break;
+                }
+            }
+
+            if (! $entradaAsignada) {
+                // Si se dividieron las clasificaciones en unidades más pequeñas, marcar COMPRADA sin auto-asignar entrada única
+                $sol->update([
+                    'estatus' => SolicitudPieza::COMPRADA,
+                    'respondida_por_id' => Auth::id(),
+                    'respondida_en' => now(),
+                    'notas_respuesta' => trim(($sol->notas_respuesta ? $sol->notas_respuesta.' | ' : '')."Recibida en {$folioOC} (pendiente elegir entrada dividida)"),
+                ]);
+                continue;
+            }
+
+            $entradaAsignada->decrement('cantidad_disponible', $necesaria);
+            $entradaAsignada->increment('cantidad_reservada', $necesaria);
+            $entradaAsignada->actualizarEstatus();
+
+            $sol->update([
+                'estatus' => SolicitudPieza::COMPRADA,
+                'inventario_pieza_id' => $entradaAsignada->id,
+                'respondida_por_id' => Auth::id(),
+                'respondida_en' => now(),
+                'notas_respuesta' => trim(($sol->notas_respuesta ? $sol->notas_respuesta.' | ' : '')."Recibida en {$folioOC} y apartada automáticamente"),
+            ]);
+        }
     }
 
     public function render()

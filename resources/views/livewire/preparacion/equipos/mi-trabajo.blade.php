@@ -188,13 +188,15 @@
                 <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                     @foreach($this->asignaciones as $asignacion)
                         @php
-                            $pendienteA   = $asignacion->equipos->whereIn('camino',['PENDIENTE','PRE_ASIGNADO'])->count();
-                            $enProcesoA   = $asignacion->equipos->where('camino','EN_PROCESO')->count();
-                            $completadosA = $asignacion->equipos->whereNotIn('camino',['PENDIENTE','PRE_ASIGNADO','EN_PROCESO'])->count();
-                            $piezasA      = $asignacion->equipos->where('camino','PIEZA_PENDIENTE')->count();
-                            $garantiaA    = $asignacion->equipos->whereIn('camino',['GARANTIA_INTERNA','GARANTIA_EXTERNA'])->count();
-                            $sinIniciar   = max($asignacion->cantidad - $asignacion->equipos->count(), 0);
-                            $pct          = $asignacion->cantidad > 0 ? round(($completadosA / $asignacion->cantidad) * 100) : 0;
+                            $pendientesTodosA   = $asignacion->equipos->whereIn('camino', ['PENDIENTE', 'PRE_ASIGNADO']);
+                            $pendientesSinSerA  = $pendientesTodosA->filter(fn ($ae) => empty(trim((string) $ae->equipo?->numero_serie)))->count();
+                            $pendienteA         = $pendientesTodosA->count() - $pendientesSinSerA;
+                            $enProcesoA         = $asignacion->equipos->where('camino','EN_PROCESO')->count();
+                            $completadosA       = $asignacion->equipos->whereNotIn('camino',['PENDIENTE','PRE_ASIGNADO','EN_PROCESO'])->count();
+                            $piezasA            = $asignacion->equipos->where('camino','PIEZA_PENDIENTE')->count();
+                            $garantiaA          = $asignacion->equipos->whereIn('camino',['GARANTIA_INTERNA','GARANTIA_EXTERNA'])->count();
+                            $sinIniciar         = max($asignacion->cantidad - $asignacion->equipos->count(), 0) + $pendientesSinSerA;
+                            $pct                = $asignacion->cantidad > 0 ? round(($completadosA / $asignacion->cantidad) * 100) : 0;
                         @endphp
 
                         <div class="rounded-2xl bg-white/80 dark:bg-slate-950/60
@@ -231,7 +233,7 @@
                             <div class="grid grid-cols-4 gap-2">
                                 <div class="rounded-xl bg-slate-100/80 dark:bg-slate-800/50
                                             border border-slate-200/60 dark:border-slate-700/50 px-3 py-2 text-center">
-                                    <p class="text-[0.6rem] font-semibold text-slate-500 uppercase tracking-wide">Sin serie</p>
+                                    <p class="text-[0.6rem] font-semibold text-slate-500 uppercase tracking-wide">Por escanear</p>
                                     <p class="text-lg font-bold text-slate-700 dark:text-slate-200 mt-0.5">{{ $sinIniciar }}</p>
                                 </div>
                                 <div class="rounded-xl px-3 py-2 text-center
@@ -340,7 +342,7 @@
             @endif
 
             {{-- ── PIEZAS PENDIENTES DE INSTALAR ──────────────────────── --}}
-            @if($this->solicitudesPieza->isNotEmpty())
+            @if($this->solicitudesPiezaAgrupadas->isNotEmpty())
                 <div class="rounded-2xl border border-amber-400/60 dark:border-amber-500/40
                             bg-amber-50/80 dark:bg-amber-950/30 backdrop-blur-xl
                             shadow-md shadow-amber-900/10 px-5 py-5 space-y-3">
@@ -356,23 +358,30 @@
                         </span>
                     </div>
 
-                    <div class="space-y-2">
-                        @foreach($this->solicitudesPieza as $sp)
+                    <div class="space-y-2.5">
+                        @foreach($this->solicitudesPiezaAgrupadas as $grupo)
                             @php
-                                $eq          = $sp->equipo;
-                                $piezaTitulo = $sp->titulo_solicitud;
-                                $piezaNombre = $sp->catalogoPieza?->nombre ?? $sp->descripcion_libre ?? 'Sin descripción';
-                                $enCurso     = $sp->fueIniciada();
+                                $primera = $grupo->first();
+                                $eq      = $primera->equipo;
+                                $enCurso = $grupo->contains(fn ($item) => $item->fueIniciada());
+                                $primeraIniciada = $grupo->first(fn ($item) => $item->fueIniciada());
                             @endphp
                             <div class="flex items-center justify-between gap-3 flex-wrap
                                         rounded-xl bg-white/70 dark:bg-slate-900/50
                                         border {{ $enCurso ? 'border-sky-300/60 dark:border-sky-600/40' : 'border-amber-200/60 dark:border-amber-700/30' }}
                                         px-4 py-3">
-                                <div class="flex-1 min-w-0 space-y-0.5">
+                                <div class="flex-1 min-w-0 space-y-1">
                                     <div class="flex items-center gap-2 flex-wrap">
-                                        <p class="text-sm font-semibold text-slate-900 dark:text-slate-50 truncate">
-                                            {{ $piezaTitulo ?? $piezaNombre }}
-                                        </p>
+                                        @if($eq)
+                                            <p class="text-sm font-bold text-slate-900 dark:text-slate-50">
+                                                {{ $eq->numero_serie }} — {{ $eq->marca }} {{ $eq->modelo }}
+                                            </p>
+                                        @endif
+                                        @if($grupo->count() > 1)
+                                            <span class="px-2 py-0.5 rounded-full text-[0.65rem] font-bold bg-[#FF9521]/20 text-[#FF9521] border border-[#FF9521]/30">
+                                                Paquete · {{ $grupo->count() }} piezas
+                                            </span>
+                                        @endif
                                         @if($enCurso)
                                             <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full
                                                          text-[0.6rem] font-bold
@@ -383,28 +392,30 @@
                                             </span>
                                         @endif
                                     </div>
-                                    @if($eq)
-                                        <p class="text-xs text-slate-500 dark:text-slate-400">
-                                            Equipo: <span class="font-medium text-slate-700 dark:text-slate-200">
-                                                {{ $eq->numero_serie }} — {{ $eq->marca }} {{ $eq->modelo }}
-                                            </span>
-                                        </p>
-                                    @endif
-                                    @if($sp->inventarioPieza)
-                                        <p class="text-xs text-slate-500 dark:text-slate-400">
-                                            Almacén #{{ $sp->inventarioPieza->id }}
-                                            @if($sp->inventarioPieza->numero_serie)
-                                                · S/N <span class="font-mono">{{ $sp->inventarioPieza->numero_serie }}</span>
-                                            @endif
-                                        </p>
-                                    @endif
-                                    @if($enCurso)
+
+                                    <ul class="space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
+                                        @foreach($grupo as $sp)
+                                            <li class="flex items-center gap-2 flex-wrap">
+                                                <span class="font-semibold">
+                                                    • {{ $sp->titulo_solicitud }}
+                                                    @if(($sp->cantidad ?? 1) > 1) (×{{ $sp->cantidad }}) @endif
+                                                </span>
+                                                @if($sp->inventarioPieza)
+                                                    <span class="text-slate-400">
+                                                        (Almacén #{{ $sp->inventarioPieza->id }}@if($sp->inventarioPieza->numero_serie) · S/N {{ $sp->inventarioPieza->numero_serie }}@endif)
+                                                    </span>
+                                                @endif
+                                            </li>
+                                        @endforeach
+                                    </ul>
+
+                                    @if($enCurso && $primeraIniciada)
                                         <p class="text-xs text-sky-600 dark:text-sky-400 font-medium">
-                                            Iniciada {{ $sp->iniciada_instalacion_en?->diffForHumans() }}
+                                            Iniciada {{ $primeraIniciada->iniciada_instalacion_en?->diffForHumans() }}
                                         </p>
                                     @endif
                                 </div>
-                                <button wire:click="verConfirmarPieza({{ $sp->id }})"
+                                <button wire:click="{{ $eq ? 'verConfirmarPaqueteEquipo('.$eq->id.')' : 'verConfirmarPieza('.$primera->id.')' }}"
                                         class="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg
                                                text-white text-xs font-semibold shadow-md transition-all
                                                {{ $enCurso
@@ -427,8 +438,9 @@
             <div class="space-y-4">
 
                 @php
-                    $pendientes = $a?->equipos->whereIn('camino', [\App\Models\AsignacionEquipo::PENDIENTE, \App\Models\AsignacionEquipo::PRE_ASIGNADO]) ?? collect();
-                    $aeSinSerieCount = $a?->equipos->filter(fn ($ae) => empty(trim((string) $ae->equipo?->numero_serie)))->count() ?? 0;
+                    $pendientesTodos = $a?->equipos->whereIn('camino', [\App\Models\AsignacionEquipo::PENDIENTE, \App\Models\AsignacionEquipo::PRE_ASIGNADO]) ?? collect();
+                    $pendientes = $pendientesTodos->filter(fn ($ae) => ! empty(trim((string) $ae->equipo?->numero_serie)));
+                    $aeSinSerieCount = $pendientesTodos->count() - $pendientes->count();
                     $slotsLibresCount = max(($a?->cantidad ?? 0) - ($a?->equipos?->count() ?? 0), 0);
                     $puedeEscanear = ($slotsLibresCount + $aeSinSerieCount) > 0;
                 @endphp
@@ -540,43 +552,34 @@
                         </div>
 
                         <p class="text-[0.65rem] text-slate-500 dark:text-slate-400">
-                            Estos equipos fueron asignados a tu mesa. Si ya tienen número de serie, presiona Iniciar; si dicen S/N Pendiente, escanéalos en la caja superior para capturar su serie real.
+                            Estos equipos fueron pre-asignados a tu mesa con su número de serie. Presiona Iniciar para comenzar a trabajarlos.
                         </p>
 
                         <div class="space-y-2">
                             @foreach($pendientes as $ae)
-                                @php
-                                    $tieneSerie = ! empty(trim((string) $ae->equipo?->numero_serie));
-                                @endphp
                                 <div class="flex items-center justify-between gap-3 rounded-xl px-4 py-2.5
                                             bg-amber-50/80 dark:bg-amber-950/20
                                             border border-amber-200/50 dark:border-amber-700/30">
                                     <div class="min-w-0">
                                         <p class="text-sm font-mono font-medium text-slate-800 dark:text-slate-100 truncate">
-                                            {{ $tieneSerie ? $ae->equipo->numero_serie : 'S/N Pendiente (Lote Ciego)' }}
+                                            {{ $ae->equipo->numero_serie }}
                                         </p>
                                         <p class="text-[0.65rem] text-slate-400">
                                             {{ $ae->equipo?->marca }} {{ $ae->equipo?->modelo }}
                                         </p>
                                     </div>
                                     <div class="shrink-0">
-                                        @if($tieneSerie)
-                                            <button wire:click="iniciarEquipoPendiente({{ $ae->id }})"
-                                                wire:loading.attr="disabled"
-                                                wire:target="iniciarEquipoPendiente({{ $ae->id }})"
-                                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl
-                                                       text-xs font-semibold
-                                                       bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow
-                                                       hover:shadow-amber-500/40 hover:-translate-y-0.5
-                                                       disabled:opacity-60 transition-all duration-200">
-                                                <span wire:loading.remove wire:target="iniciarEquipoPendiente({{ $ae->id }})">Iniciar</span>
-                                                <span wire:loading wire:target="iniciarEquipoPendiente({{ $ae->id }})">...</span>
-                                            </button>
-                                        @else
-                                            <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30">
-                                                Escanea la serie arriba
-                                            </span>
-                                        @endif
+                                        <button wire:click="iniciarEquipoPendiente({{ $ae->id }})"
+                                            wire:loading.attr="disabled"
+                                            wire:target="iniciarEquipoPendiente({{ $ae->id }})"
+                                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl
+                                                   text-xs font-semibold
+                                                   bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow
+                                                   hover:shadow-amber-500/40 hover:-translate-y-0.5
+                                                   disabled:opacity-60 transition-all duration-200">
+                                            <span wire:loading.remove wire:target="iniciarEquipoPendiente({{ $ae->id }})">Iniciar</span>
+                                            <span wire:loading wire:target="iniciarEquipoPendiente({{ $ae->id }})">...</span>
+                                        </button>
                                     </div>
                                 </div>
                             @endforeach
@@ -639,10 +642,13 @@
                                     $terminado = !in_array($ae->camino, [\App\Models\AsignacionEquipo::EN_PROCESO, \App\Models\AsignacionEquipo::PENDIENTE, \App\Models\AsignacionEquipo::PRE_ASIGNADO]);
                                     $eq        = $ae->equipo;
                                     $tieneAvance = !$terminado && (
-                                        filled($eq?->tipo_equipo) ||
                                         filled($eq?->procesador_modelo) ||
                                         filled($eq?->ram_total) ||
-                                        filled($eq?->sistema_operativo)
+                                        filled($eq?->sistema_operativo) ||
+                                        filled($eq?->almacenamiento_principal_capacidad) ||
+                                        filled($eq?->notas_generales) ||
+                                        filled($eq?->detalles_esteticos) ||
+                                        filled($eq?->detalles_funcionamiento)
                                     );
                                     $destino   = match($ae->camino) {
                                         'EN_CALIDAD'       => ['label' => 'Calidad',      'color' => 'emerald'],
@@ -1087,22 +1093,69 @@
                     </div>
                 @endif
 
-                {{-- Pieza faltante --}}
+                {{-- Pieza faltante (soporte multi-pieza e híbrido) --}}
                 @if($camino === 'PIEZA_PENDIENTE')
                     <div class="rounded-xl border border-amber-400/30 bg-amber-50/60 dark:bg-amber-900/10 px-4 py-4 space-y-4">
 
                         {{-- Título --}}
                         <div class="flex items-center gap-2">
                             <span class="text-xs font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">
-                                Pieza que falta
+                                Piezas dañadas / faltantes ({{ count($piezasSolicitadas) }})
                             </span>
                             <div class="h-px flex-1 bg-amber-300/40"></div>
                         </div>
 
-                        {{-- Paso 1: ¿Hay en stock o hay que pedirla? --}}
+                        {{-- Lista de piezas ya agregadas a este equipo --}}
+                        @if(count($piezasSolicitadas) > 0)
+                            <div class="space-y-2 rounded-xl border border-slate-700/60 bg-slate-900/90 p-3 shadow-2xl">
+                                <p class="text-[0.7rem] font-bold uppercase tracking-wider text-[#FF9521]">
+                                    Piezas en esta solicitud
+                                </p>
+                                @foreach($piezasSolicitadas as $idx => $pItem)
+                                    <div wire:key="sol-p-{{ $idx }}" class="flex items-center justify-between gap-2 rounded-lg bg-slate-950/70 border border-slate-700/70 px-3 py-2 text-xs text-slate-200">
+                                        <div class="min-w-0 flex-1 space-y-0.5">
+                                            <div class="flex items-center gap-2 flex-wrap">
+                                                <span class="font-bold text-white">{{ $pItem['nombre'] }}</span>
+                                                <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[#FF9521] font-bold">
+                                                    ×{{ $pItem['cantidad'] }}
+                                                </span>
+                                                @if($pItem['modo'] === 'catalogo')
+                                                    @if(($pItem['stock_disponible'] ?? 0) >= $pItem['cantidad'])
+                                                        <span class="px-2 py-0.5 rounded-full text-[0.65rem] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                                            Catálogo · {{ $pItem['stock_disponible'] }} en stock
+                                                        </span>
+                                                    @else
+                                                        <span class="px-2 py-0.5 rounded-full text-[0.65rem] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                                            Catálogo · Sin stock suficiente (compra)
+                                                        </span>
+                                                    @endif
+                                                @else
+                                                    <span class="px-2 py-0.5 rounded-full text-[0.65rem] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                                                        Descripción manual (fuera de catálogo)
+                                                    </span>
+                                                @endif
+                                                @if(!empty($pItem['requiere_cable_bateria']))
+                                                    <span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[0.65rem]">+Cable</span>
+                                                @endif
+                                            </div>
+                                            @if(!empty($pItem['especificacion']))
+                                                <p class="text-[0.7rem] text-slate-400">{{ $pItem['especificacion'] }}</p>
+                                            @endif
+                                        </div>
+                                        <button type="button"
+                                                wire:click="quitarPiezaDeLista({{ $idx }})"
+                                                class="px-2 py-1 rounded-md text-rose-400 hover:bg-rose-500/20 font-semibold">
+                                            Quitar
+                                        </button>
+                                    </div>
+                                @endforeach
+                            </div>
+                        @endif
+
+                        {{-- Paso 1: Catálogo unificado vs Descripción manual --}}
                         <div class="space-y-2">
                             <p class="text-xs text-slate-600 dark:text-slate-400 font-medium">
-                                ¿La pieza está disponible en el inventario actual?
+                                Busca primero en el catálogo (tenga o no stock hoy). Usa descripción manual solo si no existe dada de alta:
                             </p>
                             <div class="grid grid-cols-2 gap-2">
                                 <button type="button"
@@ -1112,9 +1165,9 @@
                                         'border-emerald-400 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 ring-2 ring-emerald-300/50' => $fuentePieza === 'stock',
                                         'border-slate-300/60 dark:border-slate-700 bg-white/60 dark:bg-slate-800/40 text-slate-600 dark:text-slate-400 hover:border-emerald-300 hover:bg-emerald-50/50' => $fuentePieza !== 'stock',
                                     ])>
-                                    <span class="text-lg leading-none">✅</span>
-                                    <span>Sí, hay en stock</span>
-                                    <span class="text-[0.65rem] font-normal opacity-70">La busco del inventario</span>
+                                    <span class="text-lg leading-none">🔎</span>
+                                    <span>Buscar en catálogo</span>
+                                    <span class="text-[0.65rem] font-normal opacity-70">Con stock o por pedir</span>
                                 </button>
                                 <button type="button"
                                     wire:click="cambiarFuentePieza('libre')"
@@ -1123,20 +1176,23 @@
                                         'border-rose-400 bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 ring-2 ring-rose-300/50' => $fuentePieza === 'libre',
                                         'border-slate-300/60 dark:border-slate-700 bg-white/60 dark:bg-slate-800/40 text-slate-600 dark:text-slate-400 hover:border-rose-300 hover:bg-rose-50/50' => $fuentePieza !== 'libre',
                                     ])>
-                                    <span class="text-lg leading-none">🛒</span>
-                                    <span>No, hay que pedirla</span>
-                                    <span class="text-[0.65rem] font-normal opacity-70">La describe para el encargado</span>
+                                    <span class="text-lg leading-none">📝</span>
+                                    <span>No está en catálogo</span>
+                                    <span class="text-[0.65rem] font-normal opacity-70">Describir manualmente</span>
                                 </button>
                             </div>
                         </div>
 
-                        {{-- Formulario modo STOCK --}}
+                        {{-- Formulario modo CATÁLOGO --}}
                         @if($fuentePieza === 'stock')
                             <div class="space-y-4 border-t border-emerald-300/30 dark:border-emerald-700/30 pt-3">
 
-                                {{-- Pieza ya seleccionada: mostrar tarjeta y ocultar búsqueda --}}
+                                {{-- Pieza ya seleccionada: mostrar tarjeta y botón agregar a lista --}}
                                 @if($catalogoPiezaId)
-                                    @php $piezaSel = \App\Models\CatalogoPieza::find($catalogoPiezaId); @endphp
+                                    @php
+                                        $piezaSel = \App\Models\CatalogoPieza::find($catalogoPiezaId);
+                                        $stockSel = $piezaSel ? $piezaSel->stockDisponible() : 0;
+                                    @endphp
                                     <div class="rounded-xl border border-emerald-400/50 bg-emerald-50/80 dark:bg-emerald-900/20 px-4 py-3 space-y-3">
                                         <div class="flex items-start gap-3">
                                             <span class="text-emerald-500 dark:text-emerald-400 text-lg mt-0.5 shrink-0">✓</span>
@@ -1149,13 +1205,16 @@
                                                         {{ $piezaSel->especificacion }}
                                                     </p>
                                                 @endif
-                                                @if($piezaSel?->categoria)
-                                                    <span class="inline-block mt-1 text-[0.65rem] px-1.5 py-0.5 rounded-md
-                                                                 bg-emerald-200/60 dark:bg-emerald-800/40
-                                                                 text-emerald-700 dark:text-emerald-300">
-                                                        {{ $piezaSel->categoria }}
+                                                <div class="flex items-center gap-2 flex-wrap mt-1">
+                                                    @if($piezaSel?->categoria)
+                                                        <span class="inline-block text-[0.65rem] px-1.5 py-0.5 rounded-md bg-emerald-200/60 dark:bg-emerald-800/40 text-emerald-700 dark:text-emerald-300">
+                                                            {{ $piezaSel->categoria }}
+                                                        </span>
+                                                    @endif
+                                                    <span class="inline-block text-[0.65rem] px-1.5 py-0.5 rounded-md font-semibold {{ $stockSel > 0 ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300' }}">
+                                                        {{ $stockSel > 0 ? "{$stockSel} disp. en almacén" : 'Sin stock (se solicitará compra)' }}
                                                     </span>
-                                                @endif
+                                                </div>
                                             </div>
                                             <button type="button"
                                                 wire:click="$set('catalogoPiezaId', null)"
@@ -1163,11 +1222,10 @@
                                                 Cambiar
                                             </button>
                                         </div>
-                                        {{-- Cantidad debajo de la tarjeta de selección --}}
+
                                         @include('livewire.preparacion.equipos._cantidad-pieza-selector')
 
-                                        {{-- Cable de batería (solo si es Batería) --}}
-                                        @if($filtroCategoriaPieza === 'Batería')
+                                        @if($piezaSel?->categoria === 'Batería')
                                             <div class="flex items-center gap-3 pt-2 border-t border-emerald-200/50 dark:border-emerald-800/30">
                                                 <input type="checkbox" wire:model="requiereCableBateria" id="cable-bateria-stock"
                                                     class="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-2 focus:ring-emerald-500 cursor-pointer">
@@ -1176,6 +1234,14 @@
                                                 </label>
                                             </div>
                                         @endif
+
+                                        <div class="pt-1 flex justify-end">
+                                            <button type="button"
+                                                    wire:click="agregarPiezaALista"
+                                                    class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold bg-[#FF9521] hover:bg-amber-500 text-slate-950 shadow-md transition">
+                                                + Agregar pieza y buscar otra
+                                            </button>
+                                        </div>
                                     </div>
 
                                 @else
@@ -1262,6 +1328,9 @@
                                                                     <tr class="border-b border-slate-200/70 dark:border-slate-800/70 hover:bg-white/60 dark:hover:bg-slate-800/60 transition-colors">
                                                                         <td class="px-4 py-2 text-slate-900 dark:text-slate-50 font-medium">
                                                                             {{ $pieza->nombre }}
+                                                                            <span class="ml-1.5 inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold {{ ((int) ($pieza->stock_disponible ?? 0)) > 0 ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500' }}">
+                                                                                {{ (int) ($pieza->stock_disponible ?? 0) }} disp.
+                                                                            </span>
                                                                         </td>
                                                                         <td class="px-4 py-2 text-slate-600 dark:text-slate-300">
                                                                             {{ $pieza->categoria }}
@@ -1369,6 +1438,9 @@
                                                                     @if($pieza->especificacion)
                                                                         <span class="text-xs text-slate-400 ml-1 truncate">{{ $pieza->especificacion }}</span>
                                                                     @endif
+                                                                    <span class="ml-1.5 inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold {{ ((int) ($pieza->stock_disponible ?? 0)) > 0 ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/15 text-amber-600 dark:text-amber-400' }}">
+                                                                        {{ (int) ($pieza->stock_disponible ?? 0) > 0 ? ((int) $pieza->stock_disponible).' en stock' : 'Compra' }}
+                                                                    </span>
                                                                 </div>
                                                                 @if(!$filtroCategoriaPieza)
                                                                     <span class="text-[0.65rem] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700/60 text-slate-500 shrink-0">
@@ -1456,6 +1528,14 @@
                                         </label>
                                     </div>
                                 @endif
+
+                                <div class="pt-1 flex justify-end">
+                                    <button type="button"
+                                            wire:click="agregarPiezaALista"
+                                            class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold bg-[#FF9521] hover:bg-amber-500 text-slate-950 shadow-md transition">
+                                        + Agregar pieza y seguir añadiendo
+                                    </button>
+                                </div>
                             </div>
                         @endif
 
@@ -1508,11 +1588,16 @@
         {{-- VISTA 5: CONFIRMAR INSTALACIÓN DE PIEZA                    --}}
         {{-- ══════════════════════════════════════════════════════════ --}}
         @elseif($vista === 'confirmar_pieza')
-            @php $sp = $this->solicitudPiezaActual; @endphp
+            @php
+                $paquete = $this->solicitudesPaqueteActual;
+                $sp = $paquete->first() ?? $this->solicitudPiezaActual;
+                $todasIniciadas = $paquete->isNotEmpty() && $paquete->every(fn ($item) => $item->fueIniciada());
+                $primeraIniciada = $paquete->first(fn ($item) => $item->fueIniciada());
+            @endphp
 
             <div class="max-w-lg mx-auto space-y-5">
 
-                {{-- Info equipo y pieza --}}
+                {{-- Info equipo y pieza(s) --}}
                 <div class="rounded-2xl bg-white/80 dark:bg-slate-950/60
                             border border-amber-300/60 dark:border-amber-600/40
                             backdrop-blur-xl shadow-md px-5 py-5 space-y-3">
@@ -1520,29 +1605,11 @@
                     <div class="flex items-center gap-2 mb-1">
                         <span class="text-amber-500 text-lg">🔧</span>
                         <span class="text-xs font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400">
-                            Instalación de pieza
+                            {{ $paquete->count() > 1 ? "Instalación de paquete ({$paquete->count()} piezas)" : 'Instalación de pieza' }}
                         </span>
                     </div>
 
                     <div class="grid grid-cols-1 gap-2 text-sm">
-                        <div class="rounded-xl bg-slate-50 dark:bg-slate-900/50
-                                    border border-slate-200/60 dark:border-slate-700/40 px-4 py-3">
-                            <p class="text-[0.65rem] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1">
-                                Pieza a instalar
-                            </p>
-                            <p class="font-bold text-slate-900 dark:text-slate-50">
-                                {{ $sp?->catalogoPieza?->nombre ?? $sp?->descripcion_libre ?? 'Sin descripción' }}
-                            </p>
-                            @if($sp?->inventarioPieza)
-                                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                                    Del almacén #{{ $sp->inventarioPieza->id }}
-                                    @if($sp->inventarioPieza->numero_serie)
-                                        · S/N: <span class="font-mono">{{ $sp->inventarioPieza->numero_serie }}</span>
-                                    @endif
-                                </p>
-                            @endif
-                        </div>
-
                         @if($sp?->equipo)
                             <div class="rounded-xl bg-slate-50 dark:bg-slate-900/50
                                         border border-slate-200/60 dark:border-slate-700/40 px-4 py-3">
@@ -1557,17 +1624,51 @@
                                 </p>
                             </div>
                         @endif
+
+                        @foreach($paquete as $itemSol)
+                            <div class="rounded-xl bg-slate-50 dark:bg-slate-900/50
+                                        border border-slate-200/60 dark:border-slate-700/40 px-4 py-3">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div>
+                                        <p class="text-[0.65rem] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-0.5">
+                                            Pieza a instalar
+                                        </p>
+                                        <p class="font-bold text-slate-900 dark:text-slate-50">
+                                            {{ $itemSol->titulo_solicitud }}
+                                            @if(($itemSol->cantidad ?? 1) > 1)
+                                                <span class="text-xs text-[#FF9521]">(×{{ $itemSol->cantidad }})</span>
+                                            @endif
+                                        </p>
+                                        @if($itemSol->inventarioPieza)
+                                            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                                Del almacén #{{ $itemSol->inventarioPieza->id }}
+                                                @if($itemSol->inventarioPieza->numero_serie)
+                                                    · S/N: <span class="font-mono">{{ $itemSol->inventarioPieza->numero_serie }}</span>
+                                                @endif
+                                            </p>
+                                        @endif
+                                    </div>
+                                    @if($todasIniciadas && $paquete->count() > 1)
+                                        <label class="inline-flex items-center gap-1.5 text-xs text-rose-400 cursor-pointer shrink-0">
+                                            <input type="checkbox" wire:model="piezasFallidasIds" value="{{ $itemSol->id }}"
+                                                   class="rounded border-slate-600 bg-slate-800 text-rose-500 focus:ring-rose-500">
+                                            Falló
+                                        </label>
+                                    @endif
+                                </div>
+                            </div>
+                        @endforeach
                     </div>
                 </div>
 
                 {{-- FASE A: No iniciada → botón de inicio --}}
-                @if(!$sp?->fueIniciada())
+                @if(!$todasIniciadas)
                     <div class="rounded-2xl bg-white/80 dark:bg-slate-950/60
                                 border border-slate-200/80 dark:border-white/10
                                 backdrop-blur-xl shadow-md px-5 py-6 space-y-4 text-center">
 
                         <p class="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                            Cuando tengas la pieza en mano y estés listo, inicia la instalación.
+                            {{ $paquete->count() > 1 ? 'Cuando tengas todas las piezas en mano, inicia la instalación del equipo.' : 'Cuando tengas la pieza en mano y estés listo, inicia la instalación.' }}
                         </p>
                         <p class="text-xs text-slate-400 dark:text-slate-500">
                             Se registrará el tiempo desde que inicies hasta que confirmes el resultado.
@@ -1603,12 +1704,12 @@
                         <div class="flex items-center justify-center gap-2 py-1">
                             <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
                             <p class="text-xs font-semibold text-amber-600 dark:text-amber-400">
-                                Instalación en curso · iniciada {{ $sp->iniciada_instalacion_en?->diffForHumans() }}
+                                Instalación en curso · iniciada {{ $primeraIniciada?->iniciada_instalacion_en?->diffForHumans() }}
                             </p>
                         </div>
 
                         <p class="text-sm font-semibold text-slate-700 dark:text-slate-200 text-center">
-                            ¿La pieza funcionó correctamente?
+                            {{ $paquete->count() > 1 ? '¿Todas las piezas funcionaron correctamente? (Si alguna falló, márcala arriba)' : '¿La pieza funcionó correctamente?' }}
                         </p>
 
                         <div class="grid grid-cols-2 gap-4">
@@ -1623,8 +1724,8 @@
                                            shadow-md shadow-emerald-500/20
                                            disabled:opacity-60 transition-all">
                                 <span class="text-3xl">✅</span>
-                                <span class="text-sm font-bold">Sí funcionó</span>
-                                <span class="text-xs text-emerald-600/70 dark:text-emerald-400/70">La pieza quedó instalada</span>
+                                <span class="text-sm font-bold">{{ $paquete->count() > 1 ? 'Todas funcionaron' : 'Sí funcionó' }}</span>
+                                <span class="text-xs text-emerald-600/70 dark:text-emerald-400/70">Pasar equipo a Calidad</span>
                             </button>
 
                             <button wire:click="confirmarInstalacionPieza(false)"
@@ -1638,8 +1739,8 @@
                                            shadow-md shadow-rose-500/20
                                            disabled:opacity-60 transition-all">
                                 <span class="text-3xl">❌</span>
-                                <span class="text-sm font-bold">No funcionó</span>
-                                <span class="text-xs text-rose-600/70 dark:text-rose-400/70">Se solicitará otra pieza al encargado</span>
+                                <span class="text-sm font-bold">{{ $paquete->count() > 1 ? 'Reportar fallidas' : 'No funcionó' }}</span>
+                                <span class="text-xs text-rose-600/70 dark:text-rose-400/70">Reasignar pieza(s) fallida(s)</span>
                             </button>
                         </div>
 

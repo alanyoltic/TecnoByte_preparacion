@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class CompraInventarioItem extends Model
@@ -53,6 +54,16 @@ class CompraInventarioItem extends Model
     public function inventarioPieza(): HasOne
     {
         return $this->hasOne(InventarioPieza::class, 'compra_item_id');
+    }
+
+    public function inventarioPiezas(): HasMany
+    {
+        return $this->hasMany(InventarioPieza::class, 'compra_item_id');
+    }
+
+    public function solicitudesPiezas(): HasMany
+    {
+        return $this->hasMany(SolicitudPieza::class, 'compra_inventario_item_id');
     }
 
     public function subtotal(): float

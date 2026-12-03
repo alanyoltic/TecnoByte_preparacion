@@ -117,8 +117,18 @@ class PuntoTecnico extends Model
         $porcentaje = 100.00;
         $puntosCalc = round($puntosBase * ($porcentaje / 100), 2);
 
-        // Si ya existía un registro previo para este asignacion_equipo_id (ej. por rechazo previo)
-        $previo = static::where('asignacion_equipo_id', $asignacionEquipoId)->first();
+        // Separar el ciclo de instalación de piezas (PIEZA_COMPLETADA) del trabajo de preparación
+        // inicial para que ambos técnicos/trabajos conserven su puntaje independiente en el periodo.
+        $previoQuery = static::where('asignacion_equipo_id', $asignacionEquipoId);
+        if ($rol === self::PIEZA_COMPLETADA) {
+            $previoQuery->where('rol_en_equipo', self::PIEZA_COMPLETADA);
+        } else {
+            $previoQuery->where(function ($q) {
+                $q->whereNull('rol_en_equipo')
+                    ->orWhere('rol_en_equipo', '!=', self::PIEZA_COMPLETADA);
+            });
+        }
+        $previo = $previoQuery->first();
         $periodo = $periodoOrigen ?: ($previo?->periodo ?: now()->format('Y-m'));
 
         $estatus = $aprobarInmediato ? self::ESTATUS_APROBADO : self::ESTATUS_EN_REVISION;

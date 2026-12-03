@@ -37,18 +37,19 @@
 
         @else
 
-            {{-- TABS PARA LIDER (igual que antes + En calidad) --}}
-            <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+            {{-- TABS PARA LIDER (incluye Apartadas y En calidad) --}}
+            <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-9 gap-3">
                 @php
                     $tabs = [
                         ['key' => 'PENDIENTE',           'label' => 'En revision',    'count' => $contadores['pendientes'],        'active' => 'bg-yellow-500 text-white shadow-yellow-500/30'],
-                        ['key' => 'PENDIENTE_COMPRA',     'label' => 'Pend. compra',   'count' => $contadores['pendientes_compra'], 'active' => 'bg-orange-500 text-white shadow-orange-500/30'],
-                        ['key' => 'COMPRADA',             'label' => 'Compradas',      'count' => $contadores['compradas'],         'active' => 'bg-violet-500 text-white shadow-violet-500/30'],
-                        ['key' => 'SURTIDA_INVENTARIO',   'label' => 'Pieza lista',    'count' => $contadores['surtidas'],          'active' => 'bg-blue-500 text-white shadow-blue-500/30'],
-                        ['key' => 'CONFIRMADA',           'label' => 'Confirmadas',    'count' => $contadores['confirmadas'],       'active' => 'bg-green-500 text-white shadow-green-500/30'],
-                        ['key' => 'EN_CALIDAD',           'label' => 'En calidad',     'count' => $contadores['en_calidad'],        'active' => 'bg-emerald-500 text-white shadow-emerald-500/30'],
-                        ['key' => 'CANCELADA',            'label' => 'Canceladas',     'count' => $contadores['canceladas'],        'active' => 'bg-red-500 text-white shadow-red-500/30'],
-                        ['key' => 'TODAS',                'label' => 'Todas',          'count' => $contadores['todas'],             'active' => 'bg-slate-700 text-white'],
+                        ['key' => 'APARTADA',            'label' => 'Apartadas',      'count' => $contadores['apartadas'],         'active' => 'bg-cyan-500 text-white shadow-cyan-500/30'],
+                        ['key' => 'PENDIENTE_COMPRA',    'label' => 'Pend. compra',   'count' => $contadores['pendientes_compra'], 'active' => 'bg-orange-500 text-white shadow-orange-500/30'],
+                        ['key' => 'COMPRADA',            'label' => 'Compradas',      'count' => $contadores['compradas'],         'active' => 'bg-violet-500 text-white shadow-violet-500/30'],
+                        ['key' => 'SURTIDA_INVENTARIO',  'label' => 'Pieza lista',    'count' => $contadores['surtidas'],          'active' => 'bg-blue-500 text-white shadow-blue-500/30'],
+                        ['key' => 'CONFIRMADA',          'label' => 'Confirmadas',    'count' => $contadores['confirmadas'],       'active' => 'bg-green-500 text-white shadow-green-500/30'],
+                        ['key' => 'EN_CALIDAD',          'label' => 'En calidad',     'count' => $contadores['en_calidad'],        'active' => 'bg-emerald-500 text-white shadow-emerald-500/30'],
+                        ['key' => 'CANCELADA',           'label' => 'Canceladas',     'count' => $contadores['canceladas'],        'active' => 'bg-red-500 text-white shadow-red-500/30'],
+                        ['key' => 'TODAS',               'label' => 'Todas',          'count' => $contadores['todas'],             'active' => 'bg-slate-700 text-white'],
                     ];
                 @endphp
                 @foreach($tabs as $tab)
@@ -88,9 +89,10 @@
                                   && $solicitud->reasignado_a_id != $solicitud->solicitado_por_id
                                   && (int) $solicitud->solicitado_por_id === (int) auth()->id();
 
-                    // Accion disponible
+                    // Accion disponible (solo Líder/Gerente puede eliminar; técnico nunca borra)
                     $puedeGestionar = $solicitud->estatus === 'SURTIDA_INVENTARIO' && $esResponsable && !$esDelegada;
-                    $puedeEliminar  = $solicitud->estatus === 'PENDIENTE'
+                    $puedeEliminar  = !$esTecnico
+                                      && $solicitud->estatus === 'PENDIENTE'
                                       && (int) $solicitud->solicitado_por_id === (int) auth()->id()
                                       && !$esDelegada;
 
@@ -103,8 +105,9 @@
                         $intentoNum = $solicitud->intentos->count();
                         $badge = match($solicitud->estatus) {
                             'PENDIENTE'              => ['label' => $esTecnico ? 'Por confirmar'        : 'En revision',         'class' => 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'],
+                            'APARTADA'               => ['label' => $esTecnico ? 'Apartada (en espera)' : 'Apartada',            'class' => 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-300'],
                             'PENDIENTE_COMPRA'       => ['label' => $esTecnico ? 'Pendiente por restock' : 'Pendiente de compra', 'class' => 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400'],
-                            'COMPRADA'               => ['label' => $esTecnico ? 'Pendiente por restock' : 'Comprada',            'class' => 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400'],
+                            'COMPRADA'               => ['label' => $esTecnico ? 'Comprada (por asignar)' : 'Comprada',          'class' => 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300'],
                             'SURTIDA_INVENTARIO'     => ['label' => $fueIniciada ? 'En instalacion'     : 'Lista para instalar',  'class' => 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'],
                             'CONFIRMADA'             => ['label' => 'Finalizada',                                                  'class' => 'bg-slate-200 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'],
                             'CANCELADA'              => ['label' => 'Cancelada',                                                   'class' => 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'],
@@ -280,7 +283,7 @@
                                 @if($solicitud->estatus === 'CONFIRMADA')
                                     <div class="p-3 rounded-xl {{ $solicitud->funciono ? 'bg-green-50 dark:bg-green-900/20 border border-green-200/50 dark:border-green-700/30' : 'bg-slate-50 dark:bg-slate-800/50 border border-slate-200/50 dark:border-slate-700/40' }} text-sm">
                                         <p class="font-semibold {{ $solicitud->funciono ? 'text-green-700 dark:text-green-300' : 'text-slate-600 dark:text-slate-400' }}">
-                                            {{ $solicitud->funciono ? 'La pieza quedo instalada. El equipo paso a calidad.' : 'La pieza fallo. Se genero una nueva solicitud automaticamente.' }}
+                                            {{ $solicitud->funciono ? 'La pieza quedo instalada y confirmada.' : 'La pieza fallo. Se genero una nueva solicitud automaticamente.' }}
                                         </p>
                                         @if($solicitud->notas_confirmacion)
                                             <p class="mt-1 text-slate-500 dark:text-slate-400 text-xs">{{ $solicitud->notas_confirmacion }}</p>
@@ -340,44 +343,70 @@
 {{-- MODAL: GESTIONAR INSTALACION (estilo MiTrabajo)                       --}}
 {{-- ══════════════════════════════════════════════════════════════════════ --}}
 @if($modalConfirmar && $solicitudSeleccionada)
+    @php
+        $paqueteModal = $this->solicitudesPaqueteModal;
+        $esPaqueteModal = $paqueteModal->count() > 1;
+    @endphp
     <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
         <div class="fixed inset-0 bg-black/60 backdrop-blur-sm" wire:click="cerrarModal"></div>
 
         <div class="relative w-full max-w-lg space-y-4">
 
-            {{-- Info pieza + equipo --}}
-            <div class="rounded-2xl bg-white/80 dark:bg-slate-950/60
-                        border border-amber-300/60 dark:border-amber-600/40
-                        backdrop-blur-xl shadow-md px-5 py-5 space-y-3">
+            {{-- Info pieza(s) + equipo --}}
+            <div class="rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl px-5 py-5 space-y-3">
 
-                <p class="text-xs font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400">
-                    Instalacion de pieza
+                <p class="text-xs font-bold uppercase tracking-wide text-[#FF9521]">
+                    {{ $esPaqueteModal ? 'Instalación en paquete (' . $paqueteModal->count() . ' piezas)' : 'Instalación de pieza' }}
                 </p>
 
-                <div class="grid grid-cols-1 gap-2 text-sm">
-                    <div class="rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/60 dark:border-slate-700/40 px-4 py-3">
-                        <p class="text-[0.65rem] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1">Pieza a instalar</p>
-                        <p class="font-bold text-slate-900 dark:text-slate-50">
-                            {{ $solicitudSeleccionada->titulo_solicitud }}
-                        </p>
-                        @if($solicitudSeleccionada->inventarioPieza)
-                            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                                Del inventario #{{ $solicitudSeleccionada->inventarioPieza->id }}
-                                @if($solicitudSeleccionada->inventarioPieza->numero_serie)
-                                    &middot; S/N: <span class="font-mono">{{ $solicitudSeleccionada->inventarioPieza->numero_serie }}</span>
+                <div class="grid grid-cols-1 gap-2 text-sm max-h-48 overflow-y-auto">
+                    @if($esPaqueteModal)
+                        @foreach($paqueteModal as $piezaPkg)
+                            <div class="rounded-xl bg-slate-800/80 border border-slate-700 px-4 py-2.5">
+                                <p class="font-bold text-slate-50">
+                                    {{ $piezaPkg->titulo_solicitud }}
+                                    @if(($piezaPkg->cantidad ?? 1) > 1)
+                                        <span class="text-amber-400 text-xs">×{{ $piezaPkg->cantidad }}</span>
+                                    @endif
+                                </p>
+                                @if($piezaPkg->inventarioPieza)
+                                    <p class="text-xs text-slate-400 mt-0.5">
+                                        Inventario #{{ $piezaPkg->inventarioPieza->id }}
+                                        @if($piezaPkg->inventarioPieza->numero_serie)
+                                            &middot; S/N: <span class="font-mono">{{ $piezaPkg->inventarioPieza->numero_serie }}</span>
+                                        @endif
+                                        @if($piezaPkg->inventarioPieza->almacen)
+                                            &middot; {{ $piezaPkg->inventarioPieza->almacen->nombre }}
+                                        @endif
+                                    </p>
                                 @endif
-                                @if($solicitudSeleccionada->inventarioPieza->almacen)
-                                    &middot; {{ $solicitudSeleccionada->inventarioPieza->almacen->nombre }}
-                                @endif
+                            </div>
+                        @endforeach
+                    @else
+                        <div class="rounded-xl bg-slate-800/80 border border-slate-700 px-4 py-3">
+                            <p class="text-[0.65rem] font-semibold uppercase tracking-wide text-slate-400 mb-1">Pieza a instalar</p>
+                            <p class="font-bold text-slate-50">
+                                {{ $solicitudSeleccionada->titulo_solicitud }}
                             </p>
-                        @endif
-                    </div>
+                            @if($solicitudSeleccionada->inventarioPieza)
+                                <p class="text-xs text-slate-400 mt-1">
+                                    Del inventario #{{ $solicitudSeleccionada->inventarioPieza->id }}
+                                    @if($solicitudSeleccionada->inventarioPieza->numero_serie)
+                                        &middot; S/N: <span class="font-mono">{{ $solicitudSeleccionada->inventarioPieza->numero_serie }}</span>
+                                    @endif
+                                    @if($solicitudSeleccionada->inventarioPieza->almacen)
+                                        &middot; {{ $solicitudSeleccionada->inventarioPieza->almacen->nombre }}
+                                    @endif
+                                </p>
+                            @endif
+                        </div>
+                    @endif
 
                     @php $eq = $solicitudSeleccionada->equipo ?? $solicitudSeleccionada->asignacionEquipo?->equipo; @endphp
                     @if($eq)
-                        <div class="rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/60 dark:border-slate-700/40 px-4 py-3">
-                            <p class="text-[0.65rem] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1">Equipo</p>
-                            <p class="font-bold text-slate-900 dark:text-slate-50">{{ $eq->marca }} {{ $eq->modelo }}</p>
+                        <div class="rounded-xl bg-slate-800/80 border border-slate-700 px-4 py-3">
+                            <p class="text-[0.65rem] font-semibold uppercase tracking-wide text-slate-400 mb-1">Equipo</p>
+                            <p class="font-bold text-slate-50">{{ $eq->marca }} {{ $eq->modelo }}</p>
                             <p class="text-xs font-mono text-slate-400 mt-0.5">{{ $eq->numero_serie }}</p>
                         </div>
                     @endif
@@ -386,15 +415,15 @@
 
             {{-- FASE A: No iniciada --}}
             @if(!$solicitudSeleccionada->fueIniciada())
-                <div class="rounded-2xl bg-white/80 dark:bg-slate-950/60
-                            border border-slate-200/80 dark:border-white/10
-                            backdrop-blur-xl shadow-md px-5 py-6 space-y-4 text-center">
+                <div class="rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl px-5 py-6 space-y-4 text-center">
 
-                    <p class="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                        Cuando tengas la pieza en mano y estes listo, inicia la instalacion.
+                    <p class="text-sm font-semibold text-slate-200">
+                        {{ $esPaqueteModal
+                            ? 'Cuando tengas todas las piezas del paquete en mano, inicia la instalación conjunta.'
+                            : 'Cuando tengas la pieza en mano y estes listo, inicia la instalacion.' }}
                     </p>
-                    <p class="text-xs text-slate-400 dark:text-slate-500">
-                        Se registrara el tiempo desde que inicies hasta que confirmes el resultado.
+                    <p class="text-xs text-slate-400">
+                        Se registrará el tiempo desde que inicies hasta que confirmes el resultado.
                     </p>
 
                     <button wire:click="iniciarDesdeModal"
@@ -402,78 +431,108 @@
                             wire:target="iniciarDesdeModal"
                             class="w-full inline-flex items-center justify-center gap-2
                                    rounded-xl px-6 py-4 text-sm font-bold
-                                   bg-gradient-to-r from-amber-500 to-amber-600
-                                   text-white shadow-lg shadow-amber-500/40
-                                   hover:shadow-amber-500/60 hover:-translate-y-0.5
+                                   bg-[#FF9521] hover:bg-amber-500
+                                   text-slate-950 shadow-lg
                                    disabled:opacity-60 transition-all duration-200">
                         <svg wire:loading.remove wire:target="iniciarDesdeModal" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M11.25 4.5l7.5 7.5-7.5 7.5m-6-15l7.5 7.5-7.5 7.5"/>
                         </svg>
-                        <span wire:loading.remove wire:target="iniciarDesdeModal">Iniciar instalacion</span>
+                        <span wire:loading.remove wire:target="iniciarDesdeModal">{{ $esPaqueteModal ? 'Iniciar instalación del paquete' : 'Iniciar instalacion' }}</span>
                         <span wire:loading wire:target="iniciarDesdeModal">Iniciando...</span>
                     </button>
 
                     <button wire:click="cerrarModal"
-                            class="w-full text-center text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors py-1">
+                            class="w-full text-center text-xs text-slate-400 hover:text-slate-200 transition-colors py-1">
                         Cancelar
                     </button>
                 </div>
 
             {{-- FASE B: Ya iniciada --}}
             @else
-                <div class="rounded-2xl bg-white/80 dark:bg-slate-950/60
-                            border border-slate-200/80 dark:border-white/10
-                            backdrop-blur-xl shadow-md px-5 py-6 space-y-4">
+                <div class="rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl px-5 py-6 space-y-4">
 
                     <div class="flex items-center justify-center gap-2">
                         <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-                        <p class="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                        <p class="text-xs font-semibold text-amber-400">
                             Instalacion en curso &middot; iniciada {{ $solicitudSeleccionada->iniciada_instalacion_en?->diffForHumans() }}
                         </p>
                     </div>
 
-                    <p class="text-sm font-semibold text-slate-700 dark:text-slate-200 text-center">
-                        La pieza funciono correctamente?
+                    @if($esPaqueteModal)
+                        <div class="rounded-xl bg-slate-800/80 border border-slate-700 p-3 space-y-2">
+                            <p class="text-xs font-semibold text-slate-300">
+                                ¿Alguna pieza específica falló? Márcala solo si presentó falla (si todas funcionaron, deja todo sin marcar):
+                            </p>
+                            <div class="space-y-1.5 max-h-32 overflow-y-auto">
+                                @foreach($paqueteModal as $piezaPkg)
+                                    <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                                        <input type="checkbox" wire:model.live="piezasFallidasIds" value="{{ $piezaPkg->id }}"
+                                               class="rounded bg-slate-900 border-slate-600 text-rose-500 focus:ring-rose-500">
+                                        <span>Falló: <strong>{{ $piezaPkg->titulo_solicitud }}</strong></span>
+                                    </label>
+                                @endforeach
+                            </div>
+                        </div>
+                    @endif
+
+                    <div>
+                        <label class="block text-xs font-medium text-slate-400 mb-1">Notas de instalación (opcional)</label>
+                        <textarea wire:model="notasConfirmacion" rows="2" placeholder="Observaciones técnicas..."
+                                  class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-[#FF9521]"></textarea>
+                    </div>
+
+                    <p class="text-sm font-semibold text-slate-200 text-center">
+                        {{ $esPaqueteModal ? '¿Las piezas funcionaron correctamente?' : 'La pieza funciono correctamente?' }}
                     </p>
 
-                    <div class="grid grid-cols-2 gap-4">
-                        <button wire:click="confirmarConResultado(true)"
-                                wire:loading.attr="disabled"
-                                wire:target="confirmarConResultado"
-                                class="flex flex-col items-center gap-2 rounded-2xl px-4 py-5
-                                       bg-emerald-50 dark:bg-emerald-950/40
-                                       border-2 border-emerald-400/60 dark:border-emerald-500/50
-                                       text-emerald-700 dark:text-emerald-300
-                                       hover:bg-emerald-100 dark:hover:bg-emerald-900/40
-                                       shadow-md shadow-emerald-500/20
-                                       disabled:opacity-60 transition-all">
-                            <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                            </svg>
-                            <span class="text-sm font-bold">Si funciono</span>
-                            <span class="text-xs text-emerald-600/70 dark:text-emerald-400/70 text-center">La pieza quedo instalada</span>
-                        </button>
+                    <div class="grid {{ $esPaqueteModal && count($piezasFallidasIds) > 0 ? 'grid-cols-1' : 'grid-cols-2' }} gap-4">
+                        @if(!($esPaqueteModal && count($piezasFallidasIds) > 0))
+                            <button wire:click="confirmarConResultado(true)"
+                                    wire:loading.attr="disabled"
+                                    wire:target="confirmarConResultado"
+                                    class="flex flex-col items-center gap-2 rounded-2xl px-4 py-5
+                                           bg-emerald-950/40
+                                           border-2 border-emerald-500/50
+                                           text-emerald-300
+                                           hover:bg-emerald-900/40
+                                           shadow-md shadow-emerald-500/20
+                                           disabled:opacity-60 transition-all">
+                                <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                </svg>
+                                <span class="text-sm font-bold">{{ $esPaqueteModal ? 'Todas funcionaron' : 'Si funciono' }}</span>
+                                <span class="text-xs text-emerald-400/70 text-center">{{ $esPaqueteModal ? 'Pasar equipo a Calidad' : 'La pieza quedo instalada' }}</span>
+                            </button>
+                        @endif
 
                         <button wire:click="confirmarConResultado(false)"
                                 wire:loading.attr="disabled"
                                 wire:target="confirmarConResultado"
                                 class="flex flex-col items-center gap-2 rounded-2xl px-4 py-5
-                                       bg-rose-50 dark:bg-rose-950/40
-                                       border-2 border-rose-400/60 dark:border-rose-500/50
-                                       text-rose-700 dark:text-rose-300
-                                       hover:bg-rose-100 dark:hover:bg-rose-900/40
+                                       bg-rose-950/40
+                                       border-2 border-rose-500/50
+                                       text-rose-300
+                                       hover:bg-rose-900/40
                                        shadow-md shadow-rose-500/20
                                        disabled:opacity-60 transition-all">
                             <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"/>
                             </svg>
-                            <span class="text-sm font-bold">No funciono</span>
-                            <span class="text-xs text-rose-600/70 dark:text-rose-400/70 text-center">Se pedira otra pieza</span>
+                            <span class="text-sm font-bold">
+                                @if($esPaqueteModal && count($piezasFallidasIds) > 0)
+                                    Confirmar ({{ count($piezasFallidasIds) }} fallida(s))
+                                @elseif($esPaqueteModal)
+                                    Ninguna funcionó
+                                @else
+                                    No funciono
+                                @endif
+                            </span>
+                            <span class="text-xs text-rose-400/70 text-center">Se solicitará reemplazo</span>
                         </button>
                     </div>
 
                     <button wire:click="cerrarModal"
-                            class="w-full text-center text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors py-1">
+                            class="w-full text-center text-xs text-slate-400 hover:text-slate-200 transition-colors py-1">
                         Cancelar
                     </button>
                 </div>

@@ -5,8 +5,10 @@ namespace App\Livewire\Preparacion\Lotes;
 use App\Models\Equipo;
 use App\Models\Lote;
 use App\Models\LoteModeloRecibido;
+use App\Services\LoteAjusteService;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\On;
 use Livewire\Component;
 
 #[Layout('layouts.app', ['pageTitle' => 'Ver Lote'])]
@@ -150,14 +152,44 @@ class VerLote extends Component
         ];
     }
 
+    #[On('lote-ajustado')]
+    public function recargarLoteTrasAjuste(?int $loteId = null): void
+    {
+        if ($loteId !== null && $loteId !== $this->lote->id) {
+            return;
+        }
+
+        $this->lote = Lote::with([
+            'compraInventario.items.catalogoEquipo.clasificacionPuntos',
+            'modelosRecibidos.clasificacionPuntos',
+            'modelosRecibidos.catalogoEquipo.clasificacionPuntos',
+            'modelosRecibidos.equipos.asignacionEquipos.asignacion.tecnico',
+            'proveedor',
+        ])->findOrFail($this->lote->id);
+
+        $this->cargarModelosSoloLectura();
+    }
+
     public function render()
     {
+        $puedeAjustarLote = LoteAjusteService::puedeAjustar(Auth::user())
+            && ! in_array($this->lote->estatus, ['PENDIENTE_ENTREGA', 'VENTAS_DIRECTO'], true)
+            && $this->lote->modelosRecibidos->isNotEmpty();
+
+        $notasAjuste = LoteAjusteService::extraerNotasAjuste($this->lote->compraInventario?->notas);
+        $valorTotalLote = round(collect($this->modelos)->sum(fn ($m) => (int) $m['cantidad'] * (float) $m['valor_unitario']), 2);
+        $moneda = $this->lote->compraInventario?->moneda ?: 'MXN';
+
         return view('livewire.preparacion.lotes.ver-lote', [
             'lote' => $this->lote,
             'nombre_lote' => $this->nombre_lote,
             'fecha_llegada' => $this->fecha_llegada,
             'proveedor_nombre' => $this->proveedor_nombre,
             'modelos' => $this->modelos,
+            'puedeAjustarLote' => $puedeAjustarLote,
+            'notasAjuste' => $notasAjuste,
+            'valorTotalLote' => $valorTotalLote,
+            'moneda' => $moneda,
         ]);
     }
 }

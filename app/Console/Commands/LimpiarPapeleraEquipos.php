@@ -50,6 +50,9 @@ class LimpiarPapeleraEquipos extends Command
                     // Generar snapshot independientemente de su estatus
                     $snapshot = $traceService->crearSnapshotEliminacion($equipo, 'Eliminación definitiva automática (más de 30 días en papelera)');
 
+                    // Liberar reservas de piezas en almacén antes del borrado físico en cascada
+                    \App\Models\SolicitudPieza::liberarReservasDeEquipo($equipo->id);
+
                     // Eliminar dependencias
                     $equipo->gpus()->delete();
                     $equipo->baterias()->delete();

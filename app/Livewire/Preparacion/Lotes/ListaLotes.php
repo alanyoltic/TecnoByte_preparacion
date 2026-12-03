@@ -4,8 +4,10 @@ namespace App\Livewire\Preparacion\Lotes;
 
 use App\Models\Lote;
 use App\Models\Proveedor;
+use App\Services\LoteAjusteService;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -129,6 +131,7 @@ class ListaLotes extends Component
                     $equiposBorrados = $m->equipos()->onlyTrashed()->get();
                     foreach ($equiposBorrados as $equipo) {
                         $traceService->crearSnapshotEliminacion($equipo, 'Eliminación forzada por borrado de lote');
+                        \App\Models\SolicitudPieza::liberarReservasDeEquipo($equipo->id);
                         $equipo->gpus()->delete();
                         $equipo->baterias()->delete();
                         if ($equipo->monitor) {
@@ -161,12 +164,19 @@ class ListaLotes extends Component
         $this->loteEliminarEquiposPapelera = 0;
     }
 
+    #[On('lote-ajustado')]
+    public function refrescarTrasAjuste(): void
+    {
+        // Livewire re-renderizará automáticamente el listado y los contadores.
+    }
+
     public function render()
     {
         $this->cargarStats();
 
         $q = Lote::query()
-            ->with('proveedor')
+            ->with(['proveedor', 'compraInventario'])
+            ->withCount('modelosRecibidos')
             ->where('estatus', '!=', 'VENTAS_DIRECTO');
 
         // Filtro proveedor
@@ -189,6 +199,8 @@ class ListaLotes extends Component
         $lotes = $q->orderByDesc('id')
             ->paginate($this->perPage);
 
-        return view('livewire.preparacion.lotes.lista-lotes', compact('lotes'));
+        $puedeAjustarLote = LoteAjusteService::puedeAjustar(auth()->user());
+
+        return view('livewire.preparacion.lotes.lista-lotes', compact('lotes', 'puedeAjustarLote'));
     }
 }

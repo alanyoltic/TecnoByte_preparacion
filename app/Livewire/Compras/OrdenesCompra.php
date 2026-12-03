@@ -17,6 +17,7 @@ use App\Models\LoteCompra;
 use App\Models\Proveedor;
 use App\Models\CatalogoEquipo;
 use App\Models\Lote;
+use App\Models\SolicitudPieza;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Computed;
@@ -92,15 +93,6 @@ class OrdenesCompra extends Component
         }
 
         $this->fechaCompra = now()->toDateString();
-        $this->preseleccionarAlmacen();
-    }
-
-    private function preseleccionarAlmacen(): void
-    {
-        $almacenes = $this->almacenes;
-        if ($almacenes->isNotEmpty()) {
-            $this->almacenDestinoId = $almacenes->first()->id;
-        }
     }
 
     public function verNuevaOrden()
@@ -217,7 +209,9 @@ class OrdenesCompra extends Component
                 ];
             }
 
-            $piezasQuery = CatalogoPieza::query();
+            $piezasQuery = CatalogoPieza::query()
+                ->select(['id', 'nombre', 'especificacion'])
+                ->withSum('inventarioDisponible as stock_disponible', 'cantidad_disponible');
             foreach ($words as $word) {
                 $piezasQuery->where(function ($q) use ($word) {
                     $q->where('nombre', 'like', "%{$word}%")
@@ -225,11 +219,40 @@ class OrdenesCompra extends Component
                 });
             }
             $piezas = $piezasQuery->take(8)->get();
-                
+
+            $piezaIds = $piezas->pluck('id')->all();
+            $demandaMap = [];
+            $enOcMap = [];
+            if (! empty($piezaIds)) {
+                $demandaMap = SolicitudPieza::whereIn('catalogo_pieza_id', $piezaIds)
+                    ->whereIn('estatus', [SolicitudPieza::PENDIENTE, SolicitudPieza::PENDIENTE_COMPRA, SolicitudPieza::REQUIERE_REASIGNACION])
+                    ->selectRaw('catalogo_pieza_id, SUM(cantidad) as total')
+                    ->groupBy('catalogo_pieza_id')
+                    ->pluck('total', 'catalogo_pieza_id')
+                    ->toArray();
+
+                $enOcMap = CompraInventarioItem::whereIn('catalogo_pieza_id', $piezaIds)
+                    ->whereHas('compra', fn ($c) => $c->whereIn('estatus', ['PENDIENTE_GERENTE', 'PENDIENTE_CEO', 'APROBADA']))
+                    ->selectRaw('catalogo_pieza_id, SUM(cantidad) as total')
+                    ->groupBy('catalogo_pieza_id')
+                    ->pluck('total', 'catalogo_pieza_id')
+                    ->toArray();
+            }
+
             foreach ($piezas as $p) {
+                $stockP = (int) ($p->stock_disponible ?? 0);
+                $demP = (int) ($demandaMap[$p->id] ?? 0);
+                $ocP = (int) ($enOcMap[$p->id] ?? 0);
+                $meta = array_filter([
+                    $p->especificacion ?: null,
+                    "Stock: {$stockP}",
+                    $ocP > 0 ? "En OC: {$ocP}" : null,
+                    $demP > 0 ? "Solicitudes: {$demP}" : null,
+                ]);
+
                 $results[] = [
                     'tipo' => 'pieza', 'id' => $p->id, 'nombre' => $p->nombre,
-                    'badge' => '🔧 PIEZA', 'extra' => $p->especificacion
+                    'badge' => '🔧 PIEZA', 'extra' => implode(' · ', $meta)
                 ];
             }
         }
@@ -501,11 +524,23 @@ class OrdenesCompra extends Component
             return;
         }
 
-        $compra->update([
-            'estatus' => 'RECHAZADA',
-            'cancelado_por_id' => Auth::id(),
-            'fecha_cancelacion' => now(),
-        ]);
+        DB::transaction(function () use ($compra) {
+            $itemIds = $compra->items()->pluck('id');
+            if ($itemIds->isNotEmpty()) {
+                SolicitudPieza::whereIn('compra_inventario_item_id', $itemIds)
+                    ->where('estatus', SolicitudPieza::PENDIENTE_COMPRA)
+                    ->update([
+                        'compra_inventario_item_id' => null,
+                        'notas_respuesta' => DB::raw("TRIM(CONCAT(IFNULL(notas_respuesta, ''), ' | OC rechazada'))"),
+                    ]);
+            }
+
+            $compra->update([
+                'estatus' => 'RECHAZADA',
+                'cancelado_por_id' => Auth::id(),
+                'fecha_cancelacion' => now(),
+            ]);
+        });
         $this->dispatch('toast', ['type' => 'success', 'message' => 'Orden rechazada correctamente.']);
     }
 
@@ -523,6 +558,16 @@ class OrdenesCompra extends Component
             // Si la orden ya estaba aprobada y tenía lote en CEDIS, lo destruimos
             if ($compra->estatus === 'APROBADA') {
                 Lote::where('compra_inventario_id', $compra->id)->where('estatus', 'PENDIENTE_ENTREGA')->delete();
+            }
+
+            $itemIds = $compra->items()->pluck('id');
+            if ($itemIds->isNotEmpty()) {
+                SolicitudPieza::whereIn('compra_inventario_item_id', $itemIds)
+                    ->where('estatus', SolicitudPieza::PENDIENTE_COMPRA)
+                    ->update([
+                        'compra_inventario_item_id' => null,
+                        'notas_respuesta' => DB::raw("TRIM(CONCAT(IFNULL(notas_respuesta, ''), ' | OC cancelada'))"),
+                    ]);
             }
 
             $compra->update([
@@ -548,43 +593,6 @@ class OrdenesCompra extends Component
         });
 
         $this->dispatch('toast', ['type' => 'success', 'message' => 'Orden APROBADA con éxito por Finanzas (CEO).']);
-    }
-
-    // ── AUTORIZAR (RECIBIR ORDEN) ──────────────────────────────────
-    
-    public $modalRecepcionExpress = false;
-    public $compraExpressId = null;
-
-    public function abrirModalRecepcionExpress($compraId)
-    {
-        $compra = CompraInventario::findOrFail($compraId);
-        abort_unless(Auth::id() === $compra->registrado_por_id, 403, 'Solo el solicitante puede recibir esta mercancía.');
-        if ($compra->estatus !== 'APROBADA') return;
-
-        $this->compraExpressId = $compraId;
-        $this->modalRecepcionExpress = true;
-    }
-
-    public function confirmarRecepcionExpress()
-    {
-        $compra = CompraInventario::findOrFail($this->compraExpressId);
-        
-        DB::transaction(function () use ($compra) {
-            // Generar el Lote Físico
-            \App\Models\Lote::create([
-                'nombre_lote' => $compra->nombre_lote_propuesto ?: 'Lote Autogenerado OC-'.$compra->id,
-                'proveedor_id' => $compra->proveedor_id,
-                'fecha_llegada' => now(),
-                'estatus' => 'PENDIENTE_PROCESAR', // Nuevo estatus logístico
-                'compra_inventario_id' => $compra->id,
-            ]);
-
-            // Marcar la compra como Recibida (financiera/administrativamente)
-            $compra->update(['estatus' => 'RECIBIDA']);
-        });
-
-        $this->modalRecepcionExpress = false;
-        $this->dispatch('toast', ['type' => 'success', 'message' => 'Lote generado exitosamente. Listo para procesarse.']);
     }
 
     public function render()
