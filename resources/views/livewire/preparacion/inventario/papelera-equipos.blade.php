@@ -49,7 +49,7 @@
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Buscar equipo</label>
                     <input type="text"
                            wire:model.live.debounce.300ms="search"
-                           placeholder="Número de serie, marca, modelo, código o ID..."
+                           placeholder="Número de serie, marca, modelo, tipo o ID..."
                            class="w-full rounded-xl bg-slate-950/70 border border-slate-700 text-sm text-white placeholder-slate-500 px-3.5 py-2 focus:border-[#FF9521] focus:ring-1 focus:ring-[#FF9521] outline-none">
                 </div>
 

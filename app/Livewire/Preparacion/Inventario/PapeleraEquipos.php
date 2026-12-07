@@ -35,8 +35,6 @@ class PapeleraEquipos extends Component
 
     public bool $selectPage = false;
 
-    public $lotes = [];
-
     // Modal de detalle
     public ?Equipo $equipoDetalle = null;
 
@@ -61,10 +59,6 @@ class PapeleraEquipos extends Component
     public function mount(): void
     {
         $this->autorizarAcceso();
-
-        $this->lotes = Lote::query()
-            ->orderByDesc('fecha_llegada')
-            ->get(['id', 'nombre_lote', 'fecha_llegada']);
     }
 
     public function updatingSearch(): void
@@ -394,9 +388,9 @@ class PapeleraEquipos extends Component
             ->when($search !== '', function ($q) use ($search) {
                 $q->where(function ($sub) use ($search) {
                     $sub->where('numero_serie', 'like', "%{$search}%")
-                        ->orWhere('codigo', 'like', "%{$search}%")
                         ->orWhere('marca', 'like', "%{$search}%")
-                        ->orWhere('modelo', 'like', "%{$search}%");
+                        ->orWhere('modelo', 'like', "%{$search}%")
+                        ->orWhere('tipo_equipo', 'like', "%{$search}%");
 
                     if (is_numeric($search)) {
                         $sub->orWhere('id', (int) $search);
@@ -413,6 +407,16 @@ class PapeleraEquipos extends Component
     public function render()
     {
         $this->autorizarAcceso();
+
+        $lotes = Lote::query()
+            ->whereHas('modelosRecibidos.equipos', fn ($q) => $q->onlyTrashed())
+            ->orderByDesc('fecha_llegada')
+            ->get(['id', 'nombre_lote', 'fecha_llegada']);
+
+        if ($this->filtroLote !== 'todos' && ! $lotes->contains('id', (int) $this->filtroLote)) {
+            $this->filtroLote = 'todos';
+            $this->resetPage();
+        }
 
         $equipos = $this->equiposQuery()->paginate($this->perPage);
         $equipoIds = $equipos->pluck('id')->all();
@@ -450,6 +454,7 @@ class PapeleraEquipos extends Component
 
         return view('livewire.preparacion.inventario.papelera-equipos', [
             'equipos' => $equipos,
+            'lotes' => $lotes,
             'auditorias' => $auditorias,
             'usuariosMap' => $usuariosMap,
             'stats' => $stats,
